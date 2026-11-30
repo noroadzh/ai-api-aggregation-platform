@@ -44,6 +44,23 @@ function formatMicro(n: number): string {
   return (n / 1_000_000).toFixed(4)
 }
 
+/** RFC3339 → datetime-local value (local wall clock). */
+function toDatetimeLocal(iso: string): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** datetime-local → RFC3339 UTC for API. */
+function fromDatetimeLocal(local: string): string {
+  if (!local.trim()) return ''
+  const d = new Date(local)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toISOString()
+}
+
 function statusTone(status: string): 'success' | 'neutral' | 'accent' {
   if (status === 'active') return 'success'
   if (status === 'disabled') return 'accent'
@@ -98,13 +115,14 @@ export function ApiKeyList() {
       max_amount_micro: String(key.max_amount_micro ?? 0),
       allowed_models: (key.allowed_models ?? []).join(', '),
       allowed_ips: (key.allowed_ips ?? []).join(', '),
-      expires_at: key.expires_at ?? '',
+      expires_at: toDatetimeLocal(key.expires_at ?? ''),
       status: key.status === 'disabled' ? 'disabled' : 'active',
     })
     setEditing(key)
   }
 
   function payloadFromForm() {
+    const expires = fromDatetimeLocal(form.expires_at)
     return {
       name: form.name.trim() || '未命名 Key',
       project_id: form.project_id || undefined,
@@ -113,7 +131,7 @@ export function ApiKeyList() {
       max_amount_micro: Number(form.max_amount_micro) || 0,
       allowed_models: splitCSV(form.allowed_models),
       allowed_ips: splitCSV(form.allowed_ips),
-      expires_at: form.expires_at.trim() || undefined,
+      expires_at: expires || undefined,
       status: form.status,
     }
   }
@@ -182,10 +200,10 @@ export function ApiKeyList() {
         onChange={(e) => setForm({ ...form, allowed_ips: e.target.value })}
       />
       <TextField
-        label="过期时间 RFC3339（可选）"
+        label="过期时间（可选）"
+        type="datetime-local"
         value={form.expires_at}
         onChange={(e) => setForm({ ...form, expires_at: e.target.value })}
-        placeholder="2027-01-01T00:00:00Z"
       />
     </>
   )
