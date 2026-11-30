@@ -29,6 +29,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/ratelimit"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/secrets"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/sessions"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/userstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/wallet"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/interfaces/httpserver"
@@ -133,6 +134,7 @@ func main() {
 		log.Printf("api keys / invoices / channel secrets: postgres-backed")
 	}
 
+	var sessRedis *sessions.Redis
 	if cfg.Redis.Addr != "" {
 		rrl, err := ratelimit.NewRedis(cfg.Redis.Addr, cfg.RateLimit.RPM, cfg.RateLimit.TPM)
 		if err != nil {
@@ -141,9 +143,16 @@ func main() {
 		rl = rrl
 		ready.PingRedis = rrl.Ping
 		log.Printf("rate limit: redis rpm=%d tpm=%d", cfg.RateLimit.RPM, cfg.RateLimit.TPM)
+		sessRedis, err = sessions.NewRedis(cfg.Redis.Addr)
+		if err != nil {
+			log.Fatalf("session redis: %v", err)
+		}
+		store.SetSessionStore(sessRedis)
+		log.Printf("sessions: redis-backed")
 	} else {
 		rl = ratelimit.NewMemory(cfg.RateLimit.RPM, cfg.RateLimit.TPM)
 		log.Printf("rate limit: memory rpm=%d tpm=%d", cfg.RateLimit.RPM, cfg.RateLimit.TPM)
+		log.Printf("sessions: memory")
 	}
 
 	bal := balance.NewMemory(cfg.Tenants)
@@ -159,6 +168,9 @@ func main() {
 	catalogSvc := catalog.New(aliasList(aliases))
 	ctrl := control.New(store, meter, prices)
 	users := userstore.NewMemory(cfg)
+	if sessRedis != nil {
+		users.SetSessionStore(sessRedis)
+	}
 	if db != nil {
 		if err := users.AttachDB(db); err != nil {
 			log.Fatalf("users persist: %v", err)

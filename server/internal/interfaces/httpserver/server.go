@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/catalog"
@@ -35,6 +36,8 @@ type Server struct {
 	ExposeVerifyToken bool
 	Mux               *http.ServeMux
 	ready             readyState
+	oidcMu            sync.RWMutex
+	oidcRT            *oidcRuntime
 }
 
 func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Service, meter port.UsageMeter, ctrl *control.Service, rl port.RateLimiter) *Server {

@@ -3,22 +3,32 @@ package httpserver
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"golang.org/x/oauth2"
 )
+
+type oidcRuntime struct {
+	provider *oidc.Provider
+	oauth2   oauth2.Config
+	verifier *oidc.IDTokenVerifier
+}
 
 func (s *Server) oidcConfigured() bool {
 	return s.OIDC != nil && strings.TrimSpace(s.OIDC.Issuer) != "" && strings.TrimSpace(s.OIDC.ClientID) != ""
 }
 
-func (s *Server) SetOIDC(o *conf.OIDC) { s.OIDC = o }
+func (s *Server) SetOIDC(o *conf.OIDC) {
+	s.OIDC = o
+	s.oidcMu.Lock()
+	s.oidcRT = nil
+	s.oidcMu.Unlock()
+}
 
 func (s *Server) mountOIDC() {
 	s.Mux.HandleFunc("GET /api/auth/oidc/start", s.handleOIDCStart)
@@ -26,18 +36,32 @@ func (s *Server) mountOIDC() {
 	s.Mux.HandleFunc("GET /api/auth/verify", s.handleEmailVerify)
 }
 
-func (s *Server) oauth2Config() *oauth2.Config {
-	issuer := strings.TrimRight(s.OIDC.Issuer, "/")
-	return &oauth2.Config{
+func (s *Server) ensureOIDCRuntime(ctx context.Context) (*oidcRuntime, error) {
+	s.oidcMu.RLock()
+	rt := s.oidcRT
+	s.oidcMu.RUnlock()
+	if rt != nil {
+		return rt, nil
+	}
+	s.oidcMu.Lock()
+	defer s.oidcMu.Unlock()
+	if s.oidcRT != nil {
+		return s.oidcRT, nil
+	}
+	provider, err := oidc.NewProvider(ctx, strings.TrimRight(s.OIDC.Issuer, "/"))
+	if err != nil {
+		return nil, err
+	}
+	oauthCfg := oauth2.Config{
 		ClientID:     s.OIDC.ClientID,
 		ClientSecret: s.OIDC.ClientSecret,
 		RedirectURL:  s.OIDC.RedirectURL,
-		Scopes:       []string{"openid", "email", "profile"},
-		Endpoint: oauth2.Endpoint{
-			AuthURL:  issuer + "/authorize",
-			TokenURL: issuer + "/token",
-		},
+		Endpoint:     provider.Endpoint(),
+		Scopes:       []string{oidc.ScopeOpenID, "email", "profile"},
 	}
+	verifier := provider.Verifier(&oidc.Config{ClientID: s.OIDC.ClientID})
+	s.oidcRT = &oidcRuntime{provider: provider, oauth2: oauthCfg, verifier: verifier}
+	return s.oidcRT, nil
 }
 
 func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
@@ -45,9 +69,16 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "oidc_disabled", "OIDC not configured")
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	rt, err := s.ensureOIDCRuntime(ctx)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "oidc_discovery_failed", err.Error())
+		return
+	}
 	state := randomState()
 	http.SetCookie(w, &http.Cookie{Name: "oidc_state", Value: state, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 600})
-	http.Redirect(w, r, s.oauth2Config().AuthCodeURL(state), http.StatusFound)
+	http.Redirect(w, r, rt.oauth2.AuthCodeURL(state), http.StatusFound)
 }
 
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
@@ -83,14 +114,37 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		tok, err := s.oauth2Config().Exchange(ctx, code)
+		rt, err := s.ensureOIDCRuntime(ctx)
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "oidc_discovery_failed", err.Error())
+			return
+		}
+		tok, err := rt.oauth2.Exchange(ctx, code)
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, "oidc_exchange_failed", err.Error())
 			return
 		}
-		email, display = emailFromToken(tok)
+		rawID, _ := tok.Extra("id_token").(string)
+		if rawID == "" {
+			writeErr(w, http.StatusBadGateway, "oidc_no_id_token", "IdP did not return id_token")
+			return
+		}
+		idTok, err := rt.verifier.Verify(ctx, rawID)
+		if err != nil {
+			writeErr(w, http.StatusUnauthorized, "oidc_invalid_token", err.Error())
+			return
+		}
+		var claims struct {
+			Email string `json:"email"`
+			Name  string `json:"name"`
+		}
+		if err := idTok.Claims(&claims); err != nil {
+			writeErr(w, http.StatusBadGateway, "oidc_claims_failed", err.Error())
+			return
+		}
+		email, display = claims.Email, claims.Name
 		if email == "" {
-			email, display = s.fetchUserInfo(ctx, tok)
+			email, display = s.fetchUserInfo(ctx, tok.AccessToken)
 		}
 	}
 	if email == "" {
@@ -112,7 +166,6 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(u.Username, "login.oidc", u.ID, "")
-	// Prefer JSON for API clients; browsers can follow with SPA later.
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":        sess.Token,
 		"role":         sess.Role,
@@ -123,55 +176,23 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func emailFromToken(tok *oauth2.Token) (email, name string) {
-	raw, _ := tok.Extra("id_token").(string)
-	if raw == "" {
-		return "", ""
-	}
-	parts := strings.Split(raw, ".")
-	if len(parts) < 2 {
-		return "", ""
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+func (s *Server) fetchUserInfo(ctx context.Context, accessToken string) (email, name string) {
+	rt, err := s.ensureOIDCRuntime(ctx)
 	if err != nil {
 		return "", ""
 	}
-	var claims map[string]any
-	if json.Unmarshal(payload, &claims) != nil {
-		return "", ""
-	}
-	if e, ok := claims["email"].(string); ok {
-		email = e
-	}
-	if n, ok := claims["name"].(string); ok {
-		name = n
-	}
-	return email, name
-}
-
-func (s *Server) fetchUserInfo(ctx context.Context, tok *oauth2.Token) (email, name string) {
-	endpoint := strings.TrimRight(s.OIDC.Issuer, "/") + "/userinfo"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	userInfo, err := rt.provider.UserInfo(ctx, oauth2.StaticTokenSource(&oauth2.Token{AccessToken: accessToken}))
 	if err != nil {
 		return "", ""
 	}
-	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
+	var body struct {
+		Email string `json:"email"`
+		Name  string `json:"name"`
+	}
+	if userInfo.Claims(&body) != nil {
 		return "", ""
 	}
-	defer res.Body.Close()
-	var body map[string]any
-	if json.NewDecoder(res.Body).Decode(&body) != nil {
-		return "", ""
-	}
-	if e, ok := body["email"].(string); ok {
-		email = e
-	}
-	if n, ok := body["name"].(string); ok {
-		name = n
-	}
-	return email, name
+	return body.Email, body.Name
 }
 
 func (s *Server) handleEmailVerify(w http.ResponseWriter, r *http.Request) {

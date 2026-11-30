@@ -43,14 +43,14 @@
 | 渠道/别名元数据落 PG | 已做 |
 | 验收脚本 register→login | 已做（`scripts/acceptance-persist.sh`） |
 
-## 仍可继续
+## H1–H4（2026-11-30）
 
-| 序 | 目标 | 说明 |
+| 序 | 目标 | 状态 |
 |---|---|---|
-| H1 | 真实 OIDC IdP 联调 + JWKS | Keycloak Compose profile |
-| H2 | 会话 Redis 化 | 重启不掉登录 |
-| H3 | Grafana 仪表盘样例 | 抓 `/metrics` |
-| H4 | Playwright E2E | 控制台冒烟 |
+| H1 | OIDC discovery + JWKS + Keycloak profile | **已完成** |
+| H2 | 会话 Redis 化 | **已完成** |
+| H3 | Grafana / Prometheus Compose profile | **已完成** |
+| H4 | Playwright 登录冒烟 | **已完成** |
 
 ### P9 验收要点
 - 管理员生成充值码；用户兑换后 `balance_micro` 增加且有审计

@@ -11,6 +11,7 @@ import (
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/sessions"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -22,6 +23,7 @@ type Memory struct {
 	byUser             map[string]*record // username lower
 	byID               map[string]*record
 	sessions           map[string]entity.Session
+	sessStore          sessions.Store // optional Redis/shared; nil → local map
 	verifyTokens       map[string]string // token -> user id
 	db                 *sql.DB
 }
@@ -275,6 +277,13 @@ func (m *Memory) AdjustBalance(id string, delta int64) (entity.User, error) {
 	return rec.User, nil
 }
 
+// SetSessionStore replaces the in-process session map (e.g. Redis). Safe before serving.
+func (m *Memory) SetSessionStore(s sessions.Store) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sessStore = s
+}
+
 func (m *Memory) IssueSession(u entity.User) (entity.Session, error) {
 	tok, err := randomToken()
 	if err != nil {
@@ -288,13 +297,32 @@ func (m *Memory) IssueSession(u entity.User) (entity.Session, error) {
 		Token: tok, Role: role, TenantID: u.TenantID, Username: u.Username,
 		ExpiresAt: time.Now().Add(24 * time.Hour),
 	}
-	m.mu.Lock()
-	m.sessions[tok] = sess
-	m.mu.Unlock()
+	if err := m.putSession(sess); err != nil {
+		return entity.Session{}, err
+	}
 	return sess, nil
 }
 
+func (m *Memory) putSession(sess entity.Session) error {
+	m.mu.RLock()
+	store := m.sessStore
+	m.mu.RUnlock()
+	if store != nil {
+		return store.Put(sess)
+	}
+	m.mu.Lock()
+	m.sessions[sess.Token] = sess
+	m.mu.Unlock()
+	return nil
+}
+
 func (m *Memory) Session(token string) (entity.Session, bool) {
+	m.mu.RLock()
+	store := m.sessStore
+	m.mu.RUnlock()
+	if store != nil {
+		return store.Get(token)
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	s, ok := m.sessions[token]

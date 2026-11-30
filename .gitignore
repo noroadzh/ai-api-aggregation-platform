@@ -36,3 +36,6 @@ Thumbs.db
 *.log
 .tmp/
 .cache/
+
+web/test-results/
+web/playwright-report/

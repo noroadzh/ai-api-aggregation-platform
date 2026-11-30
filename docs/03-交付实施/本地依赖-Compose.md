@@ -52,8 +52,18 @@ go run ./cmd/gateway -config configs/gateway.local.yaml -migrations migrations -
 - SaaS 样例：`server/configs/saas.example.yaml`
 - 说明：[双形态部署.md](./双形态部署.md)
 
+## 可选 Profile
+
+```bash
+# OIDC IdP（Keycloak）— 见 OIDC-Keycloak联调.md
+docker compose --profile oidc up -d keycloak
+
+# Prometheus + Grafana 样例仪表盘
+docker compose --profile observe up -d
+```
+
 ## 现状边界
 
-- **已接线：** 用户 / API Key / 账单 / 渠道元数据与密文 / 充值码（有 DSN）；RPM+TPM（Redis 或内存）；`/readyz`
-- **仍内存：** 控制面会话（重启需重新登录）
+- **已接线：** 用户 / API Key / 账单 / 渠道元数据与密文 / 充值码（有 DSN）；RPM+TPM；**会话 Redis**（有 `AIGW_REDIS_ADDR`）；`/readyz`
+- **OIDC：** discovery + JWKS 校验 id_token；Keycloak profile 见 [OIDC-Keycloak联调](./OIDC-Keycloak联调.md)
 - **安全默认：** Compose 关闭 OIDC dev bypass 与 verify_token 回显

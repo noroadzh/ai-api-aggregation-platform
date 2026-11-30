@@ -1,0 +1,43 @@
+{
+  "realm": "aigw",
+  "enabled": true,
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "clients": [
+    {
+      "clientId": "aigw-console",
+      "name": "AI Gateway Console",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "aigw-console-secret-change-me",
+      "redirectUris": [
+        "http://localhost:8080/api/auth/oidc/callback",
+        "http://127.0.0.1:8080/api/auth/oidc/callback"
+      ],
+      "webOrigins": ["http://localhost:8080", "http://127.0.0.1:8080"],
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "oidc-demo",
+      "enabled": true,
+      "email": "oidc-demo@example.com",
+      "emailVerified": true,
+      "firstName": "OIDC",
+      "lastName": "Demo",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "oidc-demo",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

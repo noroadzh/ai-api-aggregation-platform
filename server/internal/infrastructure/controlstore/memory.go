@@ -12,6 +12,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/secrets"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/sessions"
 )
 
 const DefaultTenantID = "tenant_default"
@@ -21,6 +22,7 @@ type Memory struct {
 	mode      string
 	users     []entity.ConsoleUser
 	sessions  map[string]entity.Session
+	sessStore sessions.Store
 	channels  []entity.Channel
 	names     map[string]string
 	aliases   []entity.ModelAlias
@@ -131,30 +133,60 @@ func (m *Memory) Snapshot() (aliases []entity.ModelAlias, channels []entity.Chan
 	return append([]entity.ModelAlias(nil), m.aliases...), append([]entity.Channel(nil), m.channels...)
 }
 
-func (m *Memory) Login(username, password string, want entity.ConsoleRole) (entity.Session, error) {
+// SetSessionStore replaces the in-process session map (e.g. Redis). Safe before serving.
+func (m *Memory) SetSessionStore(s sessions.Store) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.sessStore = s
+}
+
+func (m *Memory) Login(username, password string, want entity.ConsoleRole) (entity.Session, error) {
+	m.mu.Lock()
+	var sess entity.Session
+	found := false
 	for _, u := range m.users {
 		if u.Username == username && u.Password == password && u.Role == want {
 			if want == entity.RoleTenant && u.TenantID == "" {
+				m.mu.Unlock()
 				return entity.Session{}, fmt.Errorf("invalid_credentials")
 			}
 			tok, err := randomToken()
 			if err != nil {
+				m.mu.Unlock()
 				return entity.Session{}, err
 			}
-			sess := entity.Session{
+			sess = entity.Session{
 				Token: tok, Role: u.Role, TenantID: u.TenantID, Username: u.Username,
 				ExpiresAt: time.Now().Add(24 * time.Hour),
 			}
-			m.sessions[tok] = sess
-			return sess, nil
+			found = true
+			break
 		}
 	}
-	return entity.Session{}, fmt.Errorf("invalid_credentials")
+	store := m.sessStore
+	m.mu.Unlock()
+	if !found {
+		return entity.Session{}, fmt.Errorf("invalid_credentials")
+	}
+	if store != nil {
+		if err := store.Put(sess); err != nil {
+			return entity.Session{}, err
+		}
+		return sess, nil
+	}
+	m.mu.Lock()
+	m.sessions[sess.Token] = sess
+	m.mu.Unlock()
+	return sess, nil
 }
 
 func (m *Memory) Session(token string) (entity.Session, bool) {
+	m.mu.RLock()
+	store := m.sessStore
+	m.mu.RUnlock()
+	if store != nil {
+		return store.Get(token)
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	s, ok := m.sessions[token]
