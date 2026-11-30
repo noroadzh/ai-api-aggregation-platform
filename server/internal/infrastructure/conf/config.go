@@ -18,9 +18,26 @@ type File struct {
 	ModelAliases []ModelAlias  `yaml:"model_aliases"`
 	Channels     []Channel     `yaml:"channels"`
 	ConsoleUsers []ConsoleUser `yaml:"console_users"`
+	Users        []SeedUser    `yaml:"users"`
+	Auth         Auth          `yaml:"auth"`
 	PriceBook    PriceBook     `yaml:"price_book"`
 	Tenants      []Tenant      `yaml:"tenants"`
 	Alerts       Alerts        `yaml:"alerts"`
+}
+
+type Auth struct {
+	AllowRegister      bool  `yaml:"allow_register"`
+	RegisterBonusMicro int64 `yaml:"register_bonus_micro"`
+}
+
+type SeedUser struct {
+	Username     string `yaml:"username"`
+	Password     string `yaml:"password"`
+	DisplayName  string `yaml:"display_name"`
+	Role         string `yaml:"role"` // admin | user (operator|tenant accepted)
+	TenantID     string `yaml:"tenant_id"`
+	BalanceMicro int64  `yaml:"balance_micro"`
+	Currency     string `yaml:"currency"`
 }
 
 type Alerts struct {
@@ -66,7 +83,7 @@ type Tenant struct {
 type ConsoleUser struct {
 	Username string `yaml:"username"`
 	Password string `yaml:"password"`
-	Role     string `yaml:"role"` // operator | tenant
+	Role     string `yaml:"role"` // admin|user (legacy operator|tenant)
 	TenantID string `yaml:"tenant_id"`
 }
 

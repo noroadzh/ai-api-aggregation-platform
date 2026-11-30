@@ -7,6 +7,29 @@ deployment:
 # alerts:
 #   webhook_url: "http://127.0.0.1:9999/hooks/aigw"
 
+auth:
+  allow_register: true
+  register_bonus_micro: 0
+
+users:
+  - username: admin
+    password: admin-demo
+    display_name: 管理员
+    role: admin
+    tenant_id: platform
+  - username: alpha
+    password: alpha-demo
+    display_name: Alpha
+    role: user
+    tenant_id: tenant_alpha
+    balance_micro: 100000000
+  - username: beta
+    password: beta-demo
+    display_name: Beta
+    role: user
+    tenant_id: tenant_beta
+    balance_micro: 50000000
+
 # Optional persistence (ADR 0004). Omit to keep in-memory meter/limiter.
 # postgres:
 #   dsn: "postgres://aigw:aigw_dev_change_me@127.0.0.1:5432/aigw?sslmode=disable"

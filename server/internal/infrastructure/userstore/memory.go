@@ -1,0 +1,335 @@
+package userstore
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
+	"golang.org/x/crypto/bcrypt"
+)
+
+type Memory struct {
+	mu            sync.RWMutex
+	allowRegister bool
+	bonusMicro    int64
+	byUser        map[string]*record // username lower
+	byID          map[string]*record
+	sessions      map[string]entity.Session
+}
+
+type record struct {
+	entity.User
+	PasswordHash string
+}
+
+func NewMemory(cfg *conf.File) *Memory {
+	m := &Memory{
+		allowRegister: cfg.Auth.AllowRegister,
+		bonusMicro:    cfg.Auth.RegisterBonusMicro,
+		byUser:        make(map[string]*record),
+		byID:          make(map[string]*record),
+		sessions:      make(map[string]entity.Session),
+	}
+	seeded := false
+	for _, u := range cfg.Users {
+		role := normalizeRole(u.Role)
+		if role == "" {
+			continue
+		}
+		_ = m.createUnlocked(u.Username, u.Password, u.DisplayName, role, u.TenantID, u.BalanceMicro, u.Currency, false)
+		seeded = true
+	}
+	for _, u := range cfg.ConsoleUsers {
+		role := normalizeRole(u.Role)
+		if role == "" {
+			continue
+		}
+		if _, ok := m.byUser[strings.ToLower(u.Username)]; ok {
+			continue
+		}
+		_ = m.createUnlocked(u.Username, u.Password, u.Username, role, u.TenantID, 0, "USD", false)
+		seeded = true
+	}
+	if !seeded {
+		_ = m.createUnlocked("admin", "admin-demo", "管理员", entity.UserRoleAdmin, "platform", 0, "USD", false)
+		_ = m.createUnlocked("user", "user-demo", "演示用户", entity.UserRoleUser, "tenant_default", 100_000_000, "USD", false)
+	}
+	// sync tenant balances into users when matching tenant_id
+	for _, t := range cfg.Tenants {
+		for _, rec := range m.byID {
+			if rec.TenantID == t.ID && rec.Role == entity.UserRoleUser {
+				rec.BalanceMicro = t.BalanceMicro
+				if t.Currency != "" {
+					rec.Currency = t.Currency
+				}
+			}
+		}
+	}
+	return m
+}
+
+func normalizeRole(role string) entity.UserRole {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "admin", "operator":
+		return entity.UserRoleAdmin
+	case "user", "tenant":
+		return entity.UserRoleUser
+	default:
+		return ""
+	}
+}
+
+func (m *Memory) AllowRegister() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.allowRegister
+}
+
+func (m *Memory) createUnlocked(username, password, display string, role entity.UserRole, tenantID string, balance int64, currency string, checkDup bool) error {
+	userKey := strings.ToLower(strings.TrimSpace(username))
+	if userKey == "" || password == "" {
+		return fmt.Errorf("invalid_request")
+	}
+	if checkDup {
+		if _, ok := m.byUser[userKey]; ok {
+			return fmt.Errorf("username_taken")
+		}
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	if display == "" {
+		display = username
+	}
+	if currency == "" {
+		currency = "USD"
+	}
+	if tenantID == "" {
+		if role == entity.UserRoleAdmin {
+			tenantID = "platform"
+		} else {
+			tenantID = "tenant_" + userKey
+		}
+	}
+	id := "usr_" + randomID()[:12]
+	rec := &record{
+		User: entity.User{
+			ID: id, Username: strings.TrimSpace(username), DisplayName: display,
+			Role: role, TenantID: tenantID, BalanceMicro: balance, Currency: currency,
+			Status: "active", CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		},
+		PasswordHash: string(hash),
+	}
+	m.byUser[userKey] = rec
+	m.byID[id] = rec
+	return nil
+}
+
+func (m *Memory) Register(username, password, displayName string) (entity.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.allowRegister {
+		return entity.User{}, fmt.Errorf("register_disabled")
+	}
+	if err := m.createUnlocked(username, password, displayName, entity.UserRoleUser, "", m.bonusMicro, "USD", true); err != nil {
+		return entity.User{}, err
+	}
+	return m.byUser[strings.ToLower(strings.TrimSpace(username))].User, nil
+}
+
+func (m *Memory) Authenticate(username, password string) (entity.User, error) {
+	m.mu.RLock()
+	rec, ok := m.byUser[strings.ToLower(strings.TrimSpace(username))]
+	m.mu.RUnlock()
+	if !ok || rec.Status != "active" {
+		return entity.User{}, fmt.Errorf("invalid_credentials")
+	}
+	if bcrypt.CompareHashAndPassword([]byte(rec.PasswordHash), []byte(password)) != nil {
+		return entity.User{}, fmt.Errorf("invalid_credentials")
+	}
+	return rec.User, nil
+}
+
+func (m *Memory) IssueSession(u entity.User) (entity.Session, error) {
+	tok, err := randomToken()
+	if err != nil {
+		return entity.Session{}, err
+	}
+	role := entity.RoleUser
+	if u.Role == entity.UserRoleAdmin {
+		role = entity.RoleAdmin
+	}
+	sess := entity.Session{
+		Token: tok, Role: role, TenantID: u.TenantID, Username: u.Username,
+		ExpiresAt: time.Now().Add(24 * time.Hour),
+	}
+	m.mu.Lock()
+	m.sessions[tok] = sess
+	m.mu.Unlock()
+	return sess, nil
+}
+
+func (m *Memory) Session(token string) (entity.Session, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, ok := m.sessions[token]
+	if !ok || time.Now().After(s.ExpiresAt) {
+		return entity.Session{}, false
+	}
+	return s, true
+}
+
+func (m *Memory) GetByUsername(username string) (entity.User, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.byUser[strings.ToLower(username)]
+	if !ok {
+		return entity.User{}, false
+	}
+	return rec.User, true
+}
+
+func (m *Memory) GetByID(id string) (entity.User, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.byID[id]
+	if !ok {
+		return entity.User{}, false
+	}
+	return rec.User, true
+}
+
+func (m *Memory) List() []entity.User {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]entity.User, 0, len(m.byID))
+	for _, rec := range m.byID {
+		out = append(out, rec.User)
+	}
+	return out
+}
+
+func (m *Memory) CreateAdmin(username, password, display string, role entity.UserRole, tenantID string, balance int64) (entity.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if role == "" {
+		role = entity.UserRoleUser
+	}
+	if err := m.createUnlocked(username, password, display, role, tenantID, balance, "USD", true); err != nil {
+		return entity.User{}, err
+	}
+	return m.byUser[strings.ToLower(strings.TrimSpace(username))].User, nil
+}
+
+type PatchUser struct {
+	DisplayName  *string
+	Status       *string
+	Role         *entity.UserRole
+	BalanceMicro *int64
+	Password     *string
+}
+
+func (m *Memory) Patch(id string, p PatchUser) (entity.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.byID[id]
+	if !ok {
+		return entity.User{}, fmt.Errorf("not_found")
+	}
+	if p.DisplayName != nil {
+		rec.DisplayName = *p.DisplayName
+	}
+	if p.Status != nil {
+		rec.Status = *p.Status
+	}
+	if p.Role != nil && (*p.Role == entity.UserRoleAdmin || *p.Role == entity.UserRoleUser) {
+		rec.Role = *p.Role
+	}
+	if p.BalanceMicro != nil {
+		rec.BalanceMicro = *p.BalanceMicro
+	}
+	if p.Password != nil && *p.Password != "" {
+		hash, err := bcrypt.GenerateFromPassword([]byte(*p.Password), bcrypt.DefaultCost)
+		if err != nil {
+			return entity.User{}, err
+		}
+		rec.PasswordHash = string(hash)
+	}
+	return rec.User, nil
+}
+
+func (m *Memory) UpdateSelf(username string, display *string, password *string) (entity.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.byUser[strings.ToLower(username)]
+	if !ok {
+		return entity.User{}, fmt.Errorf("not_found")
+	}
+	if display != nil && *display != "" {
+		rec.DisplayName = *display
+	}
+	if password != nil && *password != "" {
+		hash, err := bcrypt.GenerateFromPassword([]byte(*password), bcrypt.DefaultCost)
+		if err != nil {
+			return entity.User{}, err
+		}
+		rec.PasswordHash = string(hash)
+	}
+	return rec.User, nil
+}
+
+func (m *Memory) HasCredit(tenantID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, rec := range m.byID {
+		if rec.TenantID == tenantID && rec.Role == entity.UserRoleUser {
+			return rec.BalanceMicro > 0
+		}
+	}
+	return false
+}
+
+func (m *Memory) Debit(tenantID string, micro int64) {
+	if micro == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, rec := range m.byID {
+		if rec.TenantID == tenantID && rec.Role == entity.UserRoleUser {
+			rec.BalanceMicro -= micro
+			return
+		}
+	}
+}
+
+func (m *Memory) Balance(tenantID string) (int64, string, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, rec := range m.byID {
+		if rec.TenantID == tenantID && rec.Role == entity.UserRoleUser {
+			return rec.BalanceMicro, rec.Currency, true
+		}
+	}
+	return 0, "", false
+}
+
+func randomID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func randomToken() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}

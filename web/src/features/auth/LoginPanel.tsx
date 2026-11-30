@@ -1,58 +1,113 @@
-import { useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { api } from '../../api/client'
 import { Button } from '../../components/ui/Button'
 import { PageCard } from '../../components/ui/PageCard'
+import { TextField } from '../../components/ui/TextField'
 import { useAuth } from './AuthContext'
-import type { Role } from './types'
-import { DEMO_CREDENTIALS, ROLE_HOME, ROLE_LABEL } from './types'
+import { ROLE_HOME } from './types'
 import styles from './LoginPanel.module.css'
 
-const options: { role: Role; hint: string }[] = [
-  { role: 'operator', hint: '渠道、模型别名、平台用量' },
-  { role: 'tenant', hint: 'API Keys、用量、账单' },
-]
+type Mode = 'login' | 'register'
 
 export function LoginPanel() {
-  const { login } = useAuth()
+  const { login, register, session } = useAuth()
   const navigate = useNavigate()
+  const [mode, setMode] = useState<Mode>('login')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [allowRegister, setAllowRegister] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<Role | null>(null)
+  const [busy, setBusy] = useState(false)
 
-  async function enter(role: Role) {
-    setBusy(role)
+  useEffect(() => {
+    api
+      .get<{ allow_register: boolean }>('/api/auth/config')
+      .then((c) => setAllowRegister(!!c.allow_register))
+      .catch(() => setAllowRegister(false))
+  }, [])
+
+  useEffect(() => {
+    if (session) navigate(ROLE_HOME[session.role], { replace: true })
+  }, [session, navigate])
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
     setError(null)
     try {
-      await login(role)
-      navigate(ROLE_HOME[role], { replace: true })
+      if (mode === 'login') {
+        await login(username.trim(), password)
+      } else {
+        await register(username.trim(), password, displayName.trim() || undefined)
+      }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? `${err.message}（请先启动 Gateway；演示账号 ${DEMO_CREDENTIALS[role].username}/${DEMO_CREDENTIALS[role].password}）`
-          : '登录失败',
-      )
+      setError(err instanceof Error ? err.message : '操作失败')
     } finally {
-      setBusy(null)
+      setBusy(false)
     }
   }
 
   return (
     <div className={styles.wrap}>
-      <PageCard title="进入控制台" description="调用控制面登录接口获取会话。需本机 Gateway :8080 可用。">
+      <PageCard
+        title="聚合平台"
+        description={mode === 'login' ? '使用账号密码登录控制台。' : '创建用户账号（自助注册）。'}
+      >
+        {allowRegister ? (
+          <div className={styles.tabs}>
+            <button
+              type="button"
+              className={mode === 'login' ? styles.tabActive : styles.tab}
+              onClick={() => setMode('login')}
+            >
+              登录
+            </button>
+            <button
+              type="button"
+              className={mode === 'register' ? styles.tabActive : styles.tab}
+              onClick={() => setMode('register')}
+            >
+              注册
+            </button>
+          </div>
+        ) : null}
         {error ? <p className={styles.error}>{error}</p> : null}
-        <div className={styles.grid}>
-          {options.map((opt) => (
-            <div key={opt.role} className={styles.option}>
-              <strong>{ROLE_LABEL[opt.role]}</strong>
-              <p>{opt.hint}</p>
-              <p className={styles.cred}>
-                {DEMO_CREDENTIALS[opt.role].username} / {DEMO_CREDENTIALS[opt.role].password}
-              </p>
-              <Button disabled={busy !== null} onClick={() => void enter(opt.role)}>
-                {busy === opt.role ? '登录中…' : `以${ROLE_LABEL[opt.role]}进入`}
-              </Button>
-            </div>
-          ))}
-        </div>
+        <form className={styles.form} onSubmit={(e) => void onSubmit(e)}>
+          <TextField
+            label="用户名"
+            name="username"
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            required
+          />
+          {mode === 'register' ? (
+            <TextField
+              label="显示名（可选）"
+              name="displayName"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+            />
+          ) : null}
+          <TextField
+            label="密码"
+            name="password"
+            type="password"
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+          <Button disabled={busy || !username || !password} type="submit">
+            {busy ? '提交中…' : mode === 'login' ? '登录' : '注册并进入'}
+          </Button>
+        </form>
+        <p className={styles.hint}>
+          演示：admin / admin-demo（管理）；user / user-demo（用户）
+          {!allowRegister ? ' · 当前未开放注册' : ''}
+        </p>
       </PageCard>
     </div>
   )

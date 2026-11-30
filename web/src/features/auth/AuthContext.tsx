@@ -2,11 +2,12 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from 're
 import { api, setSessionToken } from '../../api/client'
 import { clearSession, readSession, writeSession } from './session'
 import type { Role, Session } from './types'
-import { DEMO_CREDENTIALS, ROLE_LABEL } from './types'
+import { ROLE_LABEL } from './types'
 
 type AuthContextValue = {
   session: Session | null
-  login: (role: Role) => Promise<void>
+  login: (username: string, password: string) => Promise<void>
+  register: (username: string, password: string, displayName?: string) => Promise<void>
   logout: () => void
 }
 
@@ -17,30 +18,50 @@ function hydrate(session: Session | null) {
   return session
 }
 
+function applyAuthResponse(res: {
+  token: string
+  role: string
+  tenant_id: string
+  username: string
+  display_name?: string
+}): Session {
+  const role = (res.role === 'admin' || res.role === 'operator' ? 'admin' : 'user') as Role
+  const next = writeSession({
+    role,
+    token: res.token,
+    tenantId: res.tenant_id,
+    username: res.username,
+    displayName: res.display_name || ROLE_LABEL[role],
+  })
+  setSessionToken(next.token)
+  return next
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(() => hydrate(readSession()))
 
   const value = useMemo<AuthContextValue>(
     () => ({
       session,
-      login: async (role) => {
-        const cred = DEMO_CREDENTIALS[role]
-        const path = role === 'operator' ? '/api/admin/login' : '/api/tenant/login'
+      login: async (username, password) => {
         const res = await api.post<{
           token: string
-          role: Role
+          role: string
           tenant_id: string
           username: string
-        }>(path, cred)
-        const next = writeSession({
-          role: res.role,
-          token: res.token,
-          tenantId: res.tenant_id,
-          username: res.username,
-          displayName: ROLE_LABEL[res.role],
-        })
-        setSessionToken(next.token)
-        setSession(next)
+          display_name?: string
+        }>('/api/auth/login', { username, password })
+        setSession(applyAuthResponse(res))
+      },
+      register: async (username, password, displayName) => {
+        const res = await api.post<{
+          token: string
+          role: string
+          tenant_id: string
+          username: string
+          display_name?: string
+        }>('/api/auth/register', { username, password, display_name: displayName })
+        setSession(applyAuthResponse(res))
       },
       logout: () => {
         clearSession()

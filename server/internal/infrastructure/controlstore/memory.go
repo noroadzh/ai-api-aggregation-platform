@@ -43,12 +43,12 @@ func NewMemory(cfg *conf.File, keysAuth *authn.Store, onChange func()) *Memory {
 		onChange:  onChange,
 	}
 	for _, u := range cfg.ConsoleUsers {
-		role := entity.ConsoleRole(u.Role)
-		if role != entity.RoleOperator && role != entity.RoleTenant {
+		role := normalizeConsoleRole(u.Role)
+		if role == "" {
 			continue
 		}
 		tid := u.TenantID
-		if role == entity.RoleTenant {
+		if role == entity.RoleUser {
 			tid = m.normalizeTenantID(tid)
 			if mode == "saas" && tid == "" {
 				continue // skip invalid SaaS tenant users
@@ -60,8 +60,8 @@ func NewMemory(cfg *conf.File, keysAuth *authn.Store, onChange func()) *Memory {
 	}
 	if len(m.users) == 0 {
 		m.users = []entity.ConsoleUser{
-			{Username: "admin", Password: "admin-demo", Role: entity.RoleOperator, TenantID: "platform"},
-			{Username: "tenant", Password: "tenant-demo", Role: entity.RoleTenant, TenantID: DefaultTenantID},
+			{Username: "admin", Password: "admin-demo", Role: entity.RoleAdmin, TenantID: "platform"},
+			{Username: "tenant", Password: "tenant-demo", Role: entity.RoleUser, TenantID: DefaultTenantID},
 		}
 	}
 	m.channels = cfg.DomainChannels()
@@ -92,6 +92,17 @@ func NewMemory(cfg *conf.File, keysAuth *authn.Store, onChange func()) *Memory {
 		{ID: "inv_202610", TenantID: seedTenant, Period: "2026-10", Currency: "USD", AmountMicro: 9_870_000, Status: "paid"},
 	}
 	return m
+}
+
+func normalizeConsoleRole(role string) entity.ConsoleRole {
+	switch role {
+	case "admin", "operator":
+		return entity.RoleAdmin
+	case "user", "tenant":
+		return entity.RoleUser
+	default:
+		return ""
+	}
 }
 
 func (m *Memory) normalizeTenantID(id string) string {

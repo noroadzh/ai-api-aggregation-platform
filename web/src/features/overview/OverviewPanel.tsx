@@ -33,7 +33,7 @@ export function OverviewPanel() {
         }
       })
 
-    if (role === 'operator') {
+    if (role === 'admin') {
       api
         .get<Channel[]>('/api/admin/channels')
         .then((chs) => {
@@ -85,7 +85,7 @@ export function OverviewPanel() {
   return (
     <PageCard
       title="总览"
-      description={role === 'operator' ? '运营视角：健康与渠道。' : '租户视角：用量概况。'}
+      description={role === 'admin' ? '管理视角：健康与渠道。' : '用户视角：用量概况。'}
     >
       <div className={styles.grid}>
         <div className={styles.metric}>
@@ -93,7 +93,7 @@ export function OverviewPanel() {
           <strong>{healthError ? '不可用' : (health ?? '检查中…')}</strong>
           {healthError ? <p className={styles.hint}>{healthError}</p> : <Badge tone="success">/healthz</Badge>}
         </div>
-        {role === 'operator' ? (
+        {role === 'admin' ? (
           <>
             <div className={styles.metric}>
               <span>部署形态</span>

@@ -27,6 +27,7 @@ import (
 	openaiadapter "github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/openai"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/ratelimit"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/userstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/interfaces/httpserver"
 )
 
@@ -101,6 +102,9 @@ func main() {
 	chatSvc := chat.New(router, reg, meter, prices)
 	catalogSvc := catalog.New(aliasList(aliases))
 	ctrl := control.New(store, meter, prices)
+	users := userstore.NewMemory(cfg)
+	ctrl.SetUsers(users)
+	log.Printf("auth: allow_register=%v users=%d", cfg.Auth.AllowRegister, len(users.List()))
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)
 	srv.SetBalance(bal)
 	srv.SetAudit(audit.NewMemory())

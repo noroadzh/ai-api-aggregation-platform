@@ -9,7 +9,9 @@ import { ChannelsPage } from '../pages/ChannelsPage'
 import { LoginPage } from '../pages/LoginPage'
 import { ModelsPage } from '../pages/ModelsPage'
 import { OverviewPage } from '../pages/OverviewPage'
+import { ProfilePage } from '../pages/ProfilePage'
 import { UsagePage } from '../pages/UsagePage'
+import { UsersPage } from '../pages/UsersPage'
 
 export function App() {
   return (
@@ -31,6 +33,8 @@ export function App() {
             <Route path="usage" element={<UsagePage />} />
             <Route path="billing" element={<BillingPage />} />
             <Route path="audit" element={<AuditPage />} />
+            <Route path="profile" element={<ProfilePage />} />
+            <Route path="users" element={<UsersPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

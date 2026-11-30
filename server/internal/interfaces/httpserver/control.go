@@ -15,24 +15,25 @@ func (s *Server) mountControl(ctrl *control.Service) {
 		return
 	}
 	s.Ctrl = ctrl
+	s.mountAuth()
 	s.Mux.HandleFunc("POST /api/admin/login", s.handleAdminLogin)
 	s.Mux.HandleFunc("POST /api/tenant/login", s.handleTenantLogin)
-	s.Mux.HandleFunc("GET /api/admin/channels", s.withSession(entity.RoleOperator, s.handleListChannels))
-	s.Mux.HandleFunc("PATCH /api/admin/channels/{id}", s.withSession(entity.RoleOperator, s.handlePatchChannel))
-	s.Mux.HandleFunc("GET /api/admin/model-aliases", s.withSession(entity.RoleOperator, s.handleListAliases))
-	s.Mux.HandleFunc("GET /api/tenant/keys", s.withSession(entity.RoleTenant, s.handleListKeys))
-	s.Mux.HandleFunc("POST /api/tenant/keys", s.withSession(entity.RoleTenant, s.handleCreateKey))
-	s.Mux.HandleFunc("POST /api/tenant/keys/{id}/revoke", s.withSession(entity.RoleTenant, s.handleRevokeKey))
-	s.Mux.HandleFunc("GET /api/tenant/usage", s.withSession(entity.RoleTenant, s.handleTenantUsage))
-	s.Mux.HandleFunc("GET /api/admin/usage", s.withSession(entity.RoleOperator, s.handleAdminUsage))
-	s.Mux.HandleFunc("GET /api/tenant/invoices", s.withSession(entity.RoleTenant, s.handleInvoices))
-	s.Mux.HandleFunc("POST /api/tenant/invoices/rebuild", s.withSession(entity.RoleTenant, s.handleRebuildInvoice))
-	s.Mux.HandleFunc("GET /api/tenant/balance", s.withSession(entity.RoleTenant, s.handleTenantBalance))
-	s.Mux.HandleFunc("GET /api/admin/price-books", s.withSession(entity.RoleOperator, s.handlePriceBooks))
-	s.Mux.HandleFunc("GET /api/admin/deployment", s.withSession(entity.RoleOperator, s.handleDeployment))
-	s.Mux.HandleFunc("GET /api/admin/audit-logs", s.withSession(entity.RoleOperator, s.handleAuditLogs))
-	s.Mux.HandleFunc("GET /api/admin/exports/usage.csv", s.withSession(entity.RoleOperator, s.handleAdminUsageExport))
-	s.Mux.HandleFunc("GET /api/tenant/exports/usage.csv", s.withSession(entity.RoleTenant, s.handleTenantUsageExport))
+	s.Mux.HandleFunc("GET /api/admin/channels", s.withSession(entity.RoleAdmin, s.handleListChannels))
+	s.Mux.HandleFunc("PATCH /api/admin/channels/{id}", s.withSession(entity.RoleAdmin, s.handlePatchChannel))
+	s.Mux.HandleFunc("GET /api/admin/model-aliases", s.withSession(entity.RoleAdmin, s.handleListAliases))
+	s.Mux.HandleFunc("GET /api/tenant/keys", s.withSession(entity.RoleUser, s.handleListKeys))
+	s.Mux.HandleFunc("POST /api/tenant/keys", s.withSession(entity.RoleUser, s.handleCreateKey))
+	s.Mux.HandleFunc("POST /api/tenant/keys/{id}/revoke", s.withSession(entity.RoleUser, s.handleRevokeKey))
+	s.Mux.HandleFunc("GET /api/tenant/usage", s.withSession(entity.RoleUser, s.handleTenantUsage))
+	s.Mux.HandleFunc("GET /api/admin/usage", s.withSession(entity.RoleAdmin, s.handleAdminUsage))
+	s.Mux.HandleFunc("GET /api/tenant/invoices", s.withSession(entity.RoleUser, s.handleInvoices))
+	s.Mux.HandleFunc("POST /api/tenant/invoices/rebuild", s.withSession(entity.RoleUser, s.handleRebuildInvoice))
+	s.Mux.HandleFunc("GET /api/tenant/balance", s.withSession(entity.RoleUser, s.handleTenantBalance))
+	s.Mux.HandleFunc("GET /api/admin/price-books", s.withSession(entity.RoleAdmin, s.handlePriceBooks))
+	s.Mux.HandleFunc("GET /api/admin/deployment", s.withSession(entity.RoleAdmin, s.handleDeployment))
+	s.Mux.HandleFunc("GET /api/admin/audit-logs", s.withSession(entity.RoleAdmin, s.handleAuditLogs))
+	s.Mux.HandleFunc("GET /api/admin/exports/usage.csv", s.withSession(entity.RoleAdmin, s.handleAdminUsageExport))
+	s.Mux.HandleFunc("GET /api/tenant/exports/usage.csv", s.withSession(entity.RoleUser, s.handleTenantUsageExport))
 }
 
 const sessionCtxKey ctxKey = 2
@@ -68,11 +69,11 @@ func bearerToken(h string) string {
 }
 
 func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
-	s.handleLogin(w, r, entity.RoleOperator)
+	s.handleLogin(w, r, entity.RoleAdmin)
 }
 
 func (s *Server) handleTenantLogin(w http.ResponseWriter, r *http.Request) {
-	s.handleLogin(w, r, entity.RoleTenant)
+	s.handleLogin(w, r, entity.RoleUser)
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, role entity.ConsoleRole) {
@@ -197,6 +198,16 @@ func (s *Server) handleRebuildInvoice(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTenantBalance(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
+	if s.Ctrl != nil && s.Ctrl.Users != nil {
+		if micro, cur, ok := s.Ctrl.Users.Balance(sess.TenantID); ok {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"balance_micro": micro,
+				"currency":      cur,
+				"unlimited":     false,
+			})
+			return
+		}
+	}
 	if s.Balance == nil || !s.Balance.Enabled() {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"balance_micro": nil,

@@ -1,4 +1,4 @@
-export type Role = 'operator' | 'tenant'
+export type Role = 'admin' | 'user'
 
 export type Session = {
   role: Role
@@ -8,17 +8,24 @@ export type Session = {
   username: string
 }
 
+export type ConsoleUser = {
+  id: string
+  username: string
+  display_name: string
+  role: Role
+  tenant_id: string
+  balance_micro: number
+  currency: string
+  status: string
+  created_at: string
+}
+
 export const ROLE_HOME: Record<Role, string> = {
-  operator: '/',
-  tenant: '/',
+  admin: '/',
+  user: '/',
 }
 
 export const ROLE_LABEL: Record<Role, string> = {
-  operator: '平台运营',
-  tenant: '租户用户',
-}
-
-export const DEMO_CREDENTIALS: Record<Role, { username: string; password: string }> = {
-  operator: { username: 'admin', password: 'admin-demo' },
-  tenant: { username: 'tenant', password: 'tenant-demo' },
+  admin: '管理员',
+  user: '用户',
 }

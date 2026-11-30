@@ -17,6 +17,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metering"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/userstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider"
 	openaiadapter "github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/openai"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
@@ -53,6 +54,8 @@ func buildWithControlCfg(t *testing.T, cfg *conf.File) *httptest.Server {
 	meter := metering.NewMemory()
 	prices := cfg.DomainPriceBook()
 	ctrl := control.New(store, meter, prices)
+	users := userstore.NewMemory(cfg)
+	ctrl.SetUsers(users)
 	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
 	srv := httpserver.New(auth, chat.New(router, reg, meter, prices), catalog.New(cfg.DomainAliases()), meter, ctrl, nil)
 	srv.SetAudit(audit.NewMemory())
@@ -301,6 +304,7 @@ func TestUsageIsolation(t *testing.T) {
 	meter.Emit(entityUsage("r2", "tb"))
 	prices := cfg.DomainPriceBook()
 	ctrl := control.New(store, meter, prices)
+	ctrl.SetUsers(userstore.NewMemory(cfg))
 	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
 	srv := httpserver.New(auth, chat.New(router, reg, meter, prices), catalog.New(nil), meter, ctrl, nil)
 	ts := httptest.NewServer(srv.Handler())
@@ -325,6 +329,38 @@ func TestUsageIsolation(t *testing.T) {
 
 func entityUsage(id, tenant string) entity.UsageRecord {
 	return entity.UsageRecord{RequestID: id, TenantID: tenant, Status: "success", SellMicro: 100}
+}
+
+func TestUnifiedAuthLoginAndMe(t *testing.T) {
+	ts := buildWithControl(t)
+	defer ts.Close()
+
+	res, err := http.Post(ts.URL+"/api/auth/login", "application/json", bytes.NewBufferString(`{"username":"admin","password":"admin-demo"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("login %d", res.StatusCode)
+	}
+	var login struct {
+		Token string `json:"token"`
+		Role  string `json:"role"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&login)
+	if login.Role != "admin" || login.Token == "" {
+		t.Fatalf("%+v", login)
+	}
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	res2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != 200 {
+		t.Fatalf("me %d", res2.StatusCode)
+	}
 }
 
 func TestAuditLogsAfterLogin(t *testing.T) {
@@ -363,6 +399,7 @@ func TestUsageCSVExport(t *testing.T) {
 	meter.Emit(entity.UsageRecord{RequestID: "r2", TenantID: "other", Status: "success", SellMicro: 9})
 	prices := cfg.DomainPriceBook()
 	ctrl := control.New(store, meter, prices)
+	ctrl.SetUsers(userstore.NewMemory(cfg))
 	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
 	router := routing.New(nil, nil, nil)
 	srv := httpserver.New(auth, chat.New(router, reg, meter, prices), catalog.New(nil), meter, ctrl, nil)

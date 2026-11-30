@@ -19,7 +19,7 @@ export function UsageSummary() {
   const [exporting, setExporting] = useState(false)
 
   useEffect(() => {
-    const path = session?.role === 'operator' ? '/api/admin/usage' : '/api/tenant/usage'
+    const path = session?.role === 'admin' ? '/api/admin/usage' : '/api/tenant/usage'
     api
       .get<UsageSummaryType>(path)
       .then(setSummary)
@@ -31,7 +31,7 @@ export function UsageSummary() {
     setError(null)
     try {
       const path =
-        session?.role === 'operator' ? '/api/admin/exports/usage.csv' : '/api/tenant/exports/usage.csv'
+        session?.role === 'admin' ? '/api/admin/exports/usage.csv' : '/api/tenant/exports/usage.csv'
       await api.download(path, 'usage-export.csv')
     } catch (err) {
       setError(err instanceof Error ? err.message : '导出失败')

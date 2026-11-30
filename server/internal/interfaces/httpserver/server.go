@@ -160,7 +160,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.Balance != nil && s.Balance.Enabled() && !s.Balance.HasCredit(p.TenantID) {
+	if !s.hasCredit(p.TenantID) {
 		s.alert(entity.AlertEvent{
 			Type: "insufficient_quota", Severity: "critical", Message: "tenant balance exhausted",
 			TenantID: p.TenantID, KeyID: p.KeyID,
@@ -193,13 +193,33 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res.Response)
 }
 
+func (s *Server) hasCredit(tenantID string) bool {
+	if s.Ctrl != nil && s.Ctrl.Users != nil {
+		if _, _, ok := s.Ctrl.Users.Balance(tenantID); ok {
+			return s.Ctrl.Users.HasCredit(tenantID)
+		}
+	}
+	if s.Balance != nil && s.Balance.Enabled() {
+		return s.Balance.HasCredit(tenantID)
+	}
+	return true
+}
+
 func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
 	rec, ok := s.Meter.Get(reqID)
 	if !ok {
 		return
 	}
-	if s.Balance != nil && s.Balance.Enabled() && rec.Status == "success" && rec.SellMicro != 0 {
-		s.Balance.Debit(p.TenantID, rec.SellMicro)
+	if rec.Status == "success" && rec.SellMicro != 0 {
+		if s.Ctrl != nil && s.Ctrl.Users != nil {
+			if _, _, ok := s.Ctrl.Users.Balance(p.TenantID); ok {
+				s.Ctrl.Users.Debit(p.TenantID, rec.SellMicro)
+			} else if s.Balance != nil && s.Balance.Enabled() {
+				s.Balance.Debit(p.TenantID, rec.SellMicro)
+			}
+		} else if s.Balance != nil && s.Balance.Enabled() {
+			s.Balance.Debit(p.TenantID, rec.SellMicro)
+		}
 	}
 	actual := rec.PromptTokens + rec.CompletionTokens
 	if s.RateLimit != nil && actual > estimate {

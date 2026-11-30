@@ -3,21 +3,24 @@ import { canAccessPath } from './session'
 
 describe('canAccessPath', () => {
   it('allows shared routes for both roles', () => {
-    expect(canAccessPath('operator', '/')).toBe(true)
-    expect(canAccessPath('tenant', '/usage')).toBe(true)
+    expect(canAccessPath('admin', '/')).toBe(true)
+    expect(canAccessPath('user', '/usage')).toBe(true)
+    expect(canAccessPath('user', '/profile')).toBe(true)
   })
 
-  it('gates operator-only routes', () => {
-    expect(canAccessPath('operator', '/channels')).toBe(true)
-    expect(canAccessPath('operator', '/audit')).toBe(true)
-    expect(canAccessPath('tenant', '/channels')).toBe(false)
-    expect(canAccessPath('tenant', '/models')).toBe(false)
-    expect(canAccessPath('tenant', '/audit')).toBe(false)
+  it('gates admin-only routes', () => {
+    expect(canAccessPath('admin', '/channels')).toBe(true)
+    expect(canAccessPath('admin', '/audit')).toBe(true)
+    expect(canAccessPath('admin', '/users')).toBe(true)
+    expect(canAccessPath('user', '/channels')).toBe(false)
+    expect(canAccessPath('user', '/models')).toBe(false)
+    expect(canAccessPath('user', '/audit')).toBe(false)
+    expect(canAccessPath('user', '/users')).toBe(false)
   })
 
-  it('gates tenant-only routes', () => {
-    expect(canAccessPath('tenant', '/api-keys')).toBe(true)
-    expect(canAccessPath('tenant', '/billing')).toBe(true)
-    expect(canAccessPath('operator', '/billing')).toBe(false)
+  it('gates user-only routes', () => {
+    expect(canAccessPath('user', '/api-keys')).toBe(true)
+    expect(canAccessPath('user', '/billing')).toBe(true)
+    expect(canAccessPath('admin', '/billing')).toBe(false)
   })
 })

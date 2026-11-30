@@ -5,8 +5,11 @@ import "time"
 type ConsoleRole string
 
 const (
-	RoleOperator ConsoleRole = "operator"
-	RoleTenant   ConsoleRole = "tenant"
+	RoleAdmin ConsoleRole = "admin"
+	RoleUser  ConsoleRole = "user"
+	// Legacy aliases kept for older configs/tests during transition.
+	RoleOperator ConsoleRole = RoleAdmin
+	RoleTenant   ConsoleRole = RoleUser
 )
 
 type ConsoleUser struct {

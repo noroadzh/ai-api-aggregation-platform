@@ -22,6 +22,7 @@
 | PG/Redis | 可选接线 | Compose + 迁移；配置 `postgres.dsn` / `redis.addr` 后用量落库、RPM 走 Redis；见 [`docs/03-交付实施/本地依赖-Compose.md`](./docs/03-交付实施/本地依赖-Compose.md) |
 | 价目批价 / 配额限流 / 双形态 | 已做 MVP | P3–P5；见 roadmap；形态样例 `configs/private|saas.example.yaml`，手册 [`docs/03-交付实施/双形态部署.md`](./docs/03-交付实施/双形态部署.md) |
 | 运营可观测（审计/告警/对账） | 已做 MVP | 审计页 + webhook + usage CSV；见 [`docs/04-运维与运营/告警与对账.md`](./docs/04-运维与运营/告警与对账.md) |
+| 统一用户登录 / 用户管理 | 已做 MVP | NewAPI 式账号密码 + 可配置注册；见 [`docs/02-需求与设计/统一用户登录与用户管理.md`](./docs/02-需求与设计/统一用户登录与用户管理.md) |
 
 **数据面已具备：** OpenAI 兼容 Chat（含最小流式）、`/v1/models`、`/healthz`、API Key 鉴权、渠道路由与 failover、OpenAI/Anthropic 适配（单测 stub）、请求级用量内存记录、控制面演示登录与 CRUD 读接口。
 

@@ -8,13 +8,15 @@ import styles from './AppShell.module.css'
 type NavItem = { to: string; label: string; end?: boolean; roles: Role[] }
 
 const nav: NavItem[] = [
-  { to: '/', label: '总览', end: true, roles: ['operator', 'tenant'] },
-  { to: '/channels', label: '渠道', roles: ['operator'] },
-  { to: '/models', label: '模型别名', roles: ['operator'] },
-  { to: '/api-keys', label: 'API Keys', roles: ['tenant'] },
-  { to: '/usage', label: '用量', roles: ['operator', 'tenant'] },
-  { to: '/billing', label: '账单', roles: ['tenant'] },
-  { to: '/audit', label: '审计', roles: ['operator'] },
+  { to: '/', label: '控制台', end: true, roles: ['admin', 'user'] },
+  { to: '/api-keys', label: '令牌', roles: ['user'] },
+  { to: '/usage', label: '用量', roles: ['admin', 'user'] },
+  { to: '/billing', label: '账单', roles: ['user'] },
+  { to: '/channels', label: '渠道', roles: ['admin'] },
+  { to: '/models', label: '模型', roles: ['admin'] },
+  { to: '/users', label: '用户', roles: ['admin'] },
+  { to: '/audit', label: '审计', roles: ['admin'] },
+  { to: '/profile', label: '个人中心', roles: ['admin', 'user'] },
 ]
 
 export function AppShell() {
