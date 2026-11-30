@@ -6,6 +6,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/wallet"
 )
 
+// UT-WALLET-01
 func TestCreateAndRedeem(t *testing.T) {
 	s := wallet.New()
 	codes, err := s.Create(1_000_000, "USD", "promo", 1)
@@ -21,5 +22,13 @@ func TestCreateAndRedeem(t *testing.T) {
 	}
 	if _, err := s.Redeem(codes[0].Code, "user"); err == nil {
 		t.Fatal("expected reuse failure")
+	}
+}
+
+// UT-WALLET-02
+func TestCreateInvalidAmount(t *testing.T) {
+	s := wallet.New()
+	if _, err := s.Create(0, "USD", "", 1); err == nil {
+		t.Fatal("expected invalid_amount")
 	}
 }

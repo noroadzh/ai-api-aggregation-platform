@@ -12,10 +12,12 @@ describe('canAccessPath', () => {
     expect(canAccessPath('admin', '/channels')).toBe(true)
     expect(canAccessPath('admin', '/audit')).toBe(true)
     expect(canAccessPath('admin', '/users')).toBe(true)
+    expect(canAccessPath('admin', '/wallet')).toBe(true)
     expect(canAccessPath('user', '/channels')).toBe(false)
     expect(canAccessPath('user', '/models')).toBe(false)
     expect(canAccessPath('user', '/audit')).toBe(false)
     expect(canAccessPath('user', '/users')).toBe(false)
+    expect(canAccessPath('user', '/wallet')).toBe(false)
   })
 
   it('gates user-only routes', () => {
