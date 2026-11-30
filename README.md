@@ -9,6 +9,7 @@
 | MVP 上游 | OpenAI + Anthropic | [PRD](./docs/02-需求与设计/PRD-AI-API聚合平台.md) |
 | 计费货币 | USD + CNY；内部 micro，对客到分 | [计费货币与汇兑口径](./docs/01-售前与商务/计费货币与汇兑口径.md) |
 | 私有化许可 | 软件许可（非 LLM 转售牌照） | [私有化许可模型说明](./docs/01-售前与商务/私有化许可模型说明.md) |
+| 存储 | PostgreSQL + Redis | [ADR 0004](./docs/adr/0004-postgres-redis.md) |
 
 ## 当前进度
 
