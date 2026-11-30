@@ -1,39 +1,24 @@
+import { Button, Card, DatePicker, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
+import type { Dayjs } from 'dayjs'
+import dayjs from 'dayjs'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import { Badge } from '../../components/ui/Badge'
-import { Button } from '../../components/ui/Button'
-import { EmptyState } from '../../components/ui/EmptyState'
-import { Modal } from '../../components/ui/Modal'
-import { PageCard } from '../../components/ui/PageCard'
-import { TextField } from '../../components/ui/TextField'
 import type { ApiKey, Project } from '../../types/api'
-import styles from './ApiKeyList.module.css'
 
-type KeyForm = {
+type KeyFormValues = {
   name: string
-  project_id: string
-  max_requests: string
-  max_tokens: string
-  max_amount_micro: string
-  allowed_models: string
-  allowed_ips: string
-  expires_at: string
-  status: string
+  project_id?: string
+  max_requests?: number | null
+  max_tokens?: number | null
+  max_amount_micro?: number | null
+  allowed_models?: string
+  allowed_ips?: string
+  expires_at?: Dayjs | null
+  status?: 'active' | 'disabled'
 }
 
-const emptyForm = (): KeyForm => ({
-  name: '新 Key',
-  project_id: '',
-  max_requests: '0',
-  max_tokens: '0',
-  max_amount_micro: '0',
-  allowed_models: '',
-  allowed_ips: '',
-  expires_at: '',
-  status: 'active',
-})
-
-function splitCSV(s: string): string[] {
+function splitCSV(s?: string): string[] {
+  if (!s) return []
   return s
     .split(/[,，\s]+/)
     .map((x) => x.trim())
@@ -44,57 +29,33 @@ function formatMicro(n: number): string {
   return (n / 1_000_000).toFixed(4)
 }
 
-/** RFC3339 → datetime-local value (local wall clock). */
-function toDatetimeLocal(iso: string): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
-/** datetime-local → RFC3339 UTC for API. */
-function fromDatetimeLocal(local: string): string {
-  if (!local.trim()) return ''
-  const d = new Date(local)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toISOString()
-}
-
-function statusTone(status: string): 'success' | 'neutral' | 'accent' {
-  if (status === 'active') return 'success'
-  if (status === 'disabled') return 'accent'
-  return 'neutral'
-}
-
-function statusLabel(status: string): string {
-  if (status === 'active') return '有效'
-  if (status === 'disabled') return '已停用'
-  if (status === 'revoked') return '已吊销'
-  return status
+function statusTag(status: string) {
+  if (status === 'active') return <Tag color="success">有效</Tag>
+  if (status === 'disabled') return <Tag color="warning">已停用</Tag>
+  return <Tag>已吊销</Tag>
 }
 
 export function ApiKeyList() {
   const [keys, setKeys] = useState<ApiKey[]>([])
   const [projects, setProjects] = useState<Project[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<ApiKey | null>(null)
-  const [form, setForm] = useState<KeyForm>(emptyForm)
   const [plaintext, setPlaintext] = useState<string | null>(null)
+  const [form] = Form.useForm<KeyFormValues>()
 
   const load = useCallback(() => {
-    api
-      .get<ApiKey[]>('/api/tenant/keys')
-      .then((data) => {
-        setKeys(data)
-        setError(null)
+    setLoading(true)
+    Promise.all([
+      api.get<ApiKey[]>('/api/tenant/keys'),
+      api.get<Project[]>('/api/tenant/projects').catch(() => [] as Project[]),
+    ])
+      .then(([keyData, projectData]) => {
+        setKeys(keyData)
+        setProjects(projectData)
       })
-      .catch((err: Error) => setError(err.message))
-    api
-      .get<Project[]>('/api/tenant/projects')
-      .then(setProjects)
-      .catch(() => setProjects([]))
+      .catch((err: Error) => message.error(err.message))
+      .finally(() => setLoading(false))
   }, [])
 
   useEffect(() => {
@@ -102,211 +63,227 @@ export function ApiKeyList() {
   }, [load])
 
   function openCreate() {
-    setForm(emptyForm())
+    form.setFieldsValue({
+      name: '新 Key',
+      project_id: undefined,
+      max_requests: 0,
+      max_tokens: 0,
+      max_amount_micro: 0,
+      allowed_models: '',
+      allowed_ips: '',
+      expires_at: null,
+      status: 'active',
+    })
     setCreating(true)
   }
 
   function openEdit(key: ApiKey) {
-    setForm({
+    form.setFieldsValue({
       name: key.name,
-      project_id: key.project_id ?? '',
-      max_requests: String(key.max_requests ?? 0),
-      max_tokens: String(key.max_tokens ?? 0),
-      max_amount_micro: String(key.max_amount_micro ?? 0),
+      project_id: key.project_id || undefined,
+      max_requests: key.max_requests ?? 0,
+      max_tokens: key.max_tokens ?? 0,
+      max_amount_micro: key.max_amount_micro ?? 0,
       allowed_models: (key.allowed_models ?? []).join(', '),
       allowed_ips: (key.allowed_ips ?? []).join(', '),
-      expires_at: toDatetimeLocal(key.expires_at ?? ''),
+      expires_at: key.expires_at ? dayjs(key.expires_at) : null,
       status: key.status === 'disabled' ? 'disabled' : 'active',
     })
     setEditing(key)
   }
 
-  function payloadFromForm() {
-    const expires = fromDatetimeLocal(form.expires_at)
+  function payloadFromValues(values: KeyFormValues) {
     return {
-      name: form.name.trim() || '未命名 Key',
-      project_id: form.project_id || undefined,
-      max_requests: Number(form.max_requests) || 0,
-      max_tokens: Number(form.max_tokens) || 0,
-      max_amount_micro: Number(form.max_amount_micro) || 0,
-      allowed_models: splitCSV(form.allowed_models),
-      allowed_ips: splitCSV(form.allowed_ips),
-      expires_at: expires || undefined,
-      status: form.status,
+      name: values.name?.trim() || '未命名 Key',
+      project_id: values.project_id || undefined,
+      max_requests: Number(values.max_requests) || 0,
+      max_tokens: Number(values.max_tokens) || 0,
+      max_amount_micro: Number(values.max_amount_micro) || 0,
+      allowed_models: splitCSV(values.allowed_models),
+      allowed_ips: splitCSV(values.allowed_ips),
+      expires_at: values.expires_at ? values.expires_at.toISOString() : undefined,
+      status: values.status,
     }
   }
 
   async function onCreate() {
-    const res = await api.post<{ key: ApiKey; plaintext: string }>('/api/tenant/keys', payloadFromForm())
+    const values = await form.validateFields()
+    const res = await api.post<{ key: ApiKey; plaintext: string }>('/api/tenant/keys', payloadFromValues(values))
     setPlaintext(res.plaintext)
     setCreating(false)
-    setForm(emptyForm())
     load()
   }
 
   async function onUpdate() {
     if (!editing) return
-    await api.patch(`/api/tenant/keys/${editing.id}`, payloadFromForm())
+    const values = await form.validateFields()
+    await api.patch(`/api/tenant/keys/${editing.id}`, payloadFromValues(values))
     setEditing(null)
+    message.success('已保存')
     load()
   }
 
   async function onRevoke(id: string) {
     await api.post(`/api/tenant/keys/${id}/revoke`)
+    message.success('已吊销')
     load()
   }
 
   const formFields = (
     <>
-      <TextField label="名称" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-      <label className={styles.field}>
-        <span>绑定项目（可选）</span>
-        <select
-          className={styles.select}
-          value={form.project_id}
-          onChange={(e) => setForm({ ...form, project_id: e.target.value })}
-        >
-          <option value="">不绑定</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} ({p.id})
-            </option>
-          ))}
-        </select>
-      </label>
-      <TextField
-        label="请求上限（0=不限）"
-        value={form.max_requests}
-        onChange={(e) => setForm({ ...form, max_requests: e.target.value })}
-      />
-      <TextField
-        label="Token 上限（0=不限）"
-        value={form.max_tokens}
-        onChange={(e) => setForm({ ...form, max_tokens: e.target.value })}
-      />
-      <TextField
-        label="金额上限 micro（0=不限）"
-        value={form.max_amount_micro}
-        onChange={(e) => setForm({ ...form, max_amount_micro: e.target.value })}
-      />
-      <TextField
-        label="允许模型（逗号分隔，空=全部）"
-        value={form.allowed_models}
-        onChange={(e) => setForm({ ...form, allowed_models: e.target.value })}
-      />
-      <TextField
-        label="允许 IP（逗号分隔，空=全部）"
-        value={form.allowed_ips}
-        onChange={(e) => setForm({ ...form, allowed_ips: e.target.value })}
-      />
-      <TextField
-        label="过期时间（可选）"
-        type="datetime-local"
-        value={form.expires_at}
-        onChange={(e) => setForm({ ...form, expires_at: e.target.value })}
-      />
+      <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
+        <Input />
+      </Form.Item>
+      <Form.Item name="project_id" label="绑定项目">
+        <Select
+          allowClear
+          placeholder="不绑定"
+          options={projects.map((p) => ({ value: p.id, label: `${p.name} (${p.id})` }))}
+        />
+      </Form.Item>
+      <Form.Item name="max_requests" label="请求上限（0=不限）">
+        <InputNumber min={0} style={{ width: '100%' }} />
+      </Form.Item>
+      <Form.Item name="max_tokens" label="Token 上限（0=不限）">
+        <InputNumber min={0} style={{ width: '100%' }} />
+      </Form.Item>
+      <Form.Item name="max_amount_micro" label="金额上限 micro（0=不限）">
+        <InputNumber min={0} style={{ width: '100%' }} />
+      </Form.Item>
+      <Form.Item name="allowed_models" label="允许模型（逗号分隔，空=全部）">
+        <Input placeholder="gpt-demo, claude-…" />
+      </Form.Item>
+      <Form.Item name="allowed_ips" label="允许 IP（逗号分隔，空=全部）">
+        <Input placeholder="203.0.113.10" />
+      </Form.Item>
+      <Form.Item name="expires_at" label="过期时间">
+        <DatePicker showTime style={{ width: '100%' }} />
+      </Form.Item>
     </>
   )
 
   return (
     <>
-      <PageCard
+      <Card
         title="API Keys"
-        description="每令牌可见用量与额度；可配置模型/IP/过期/启停（对齐 NewAPI 令牌治理行为）。"
-        actions={<Button onClick={openCreate}>创建 Key</Button>}
+        extra={
+          <Button type="primary" onClick={openCreate}>
+            创建 Key
+          </Button>
+        }
       >
-        {error ? <p className={styles.hint}>{error}</p> : null}
-        {!error && keys.length === 0 ? <EmptyState title="尚无 API Key">创建后用于调用 `/v1/*`。</EmptyState> : null}
-        {keys.length > 0 ? (
-          <ul className={styles.list}>
-            {keys.map((key) => (
-              <li key={key.id} className={styles.item}>
-                <div>
-                  <strong>{key.name}</strong>
-                  <p className={styles.mono}>{key.prefix}…</p>
-                  {key.project_id ? <p className={styles.mono}>项目 {key.project_id}</p> : null}
-                  <p className={styles.stats}>
-                    用量 {key.used_requests ?? 0} 次 · {key.used_tokens ?? 0} tokens ·{' '}
-                    {formatMicro(key.used_amount_micro ?? 0)}
-                    {key.max_tokens > 0 ? ` / ${key.max_tokens} tok` : ''}
-                    {key.max_amount_micro > 0 ? ` / ${formatMicro(key.max_amount_micro)}` : ''}
-                  </p>
-                  {key.last_used_at ? <p className={styles.mono}>最近 {key.last_used_at}</p> : null}
-                </div>
-                <div className={styles.actions}>
-                  <Badge tone={statusTone(key.status)}>{statusLabel(key.status)}</Badge>
-                  {key.status !== 'revoked' ? (
-                    <Button variant="ghost" onClick={() => openEdit(key)}>
+        <Typography.Paragraph type="secondary">
+          每令牌可见用量与额度；可配置模型/IP/过期/启停。明文仅在创建时返回一次。
+        </Typography.Paragraph>
+        <Table
+          rowKey="id"
+          loading={loading}
+          dataSource={keys}
+          pagination={false}
+          locale={{ emptyText: '尚无 API Key' }}
+          columns={[
+            {
+              title: '名称',
+              dataIndex: 'name',
+              render: (name: string, row: ApiKey) => (
+                <Space direction="vertical" size={0}>
+                  <Typography.Text strong>{name}</Typography.Text>
+                  <Typography.Text type="secondary" code>
+                    {row.prefix}…
+                  </Typography.Text>
+                  {row.project_id ? (
+                    <Typography.Text type="secondary">项目 {row.project_id}</Typography.Text>
+                  ) : null}
+                </Space>
+              ),
+            },
+            {
+              title: '用量',
+              render: (_: unknown, row: ApiKey) => (
+                <Typography.Text type="secondary">
+                  {row.used_requests ?? 0} 次 · {row.used_tokens ?? 0} tok · {formatMicro(row.used_amount_micro ?? 0)}
+                  {row.max_tokens > 0 ? ` / ${row.max_tokens} tok` : ''}
+                </Typography.Text>
+              ),
+            },
+            {
+              title: '最近使用',
+              dataIndex: 'last_used_at',
+              render: (v?: string) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm') : '—'),
+            },
+            {
+              title: '状态',
+              dataIndex: 'status',
+              render: (s: string) => statusTag(s),
+            },
+            {
+              title: '操作',
+              render: (_: unknown, row: ApiKey) => (
+                <Space>
+                  {row.status !== 'revoked' ? (
+                    <Button type="link" onClick={() => openEdit(row)}>
                       编辑
                     </Button>
                   ) : null}
-                  {key.status === 'active' || key.status === 'disabled' ? (
-                    <Button variant="ghost" onClick={() => void onRevoke(key.id)}>
+                  {row.status === 'active' || row.status === 'disabled' ? (
+                    <Button type="link" danger onClick={() => void onRevoke(row.id)}>
                       吊销
                     </Button>
                   ) : null}
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </PageCard>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </Card>
 
-      {creating ? (
-        <Modal
-          title="创建 API Key"
-          onClose={() => setCreating(false)}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setCreating(false)}>
-                取消
-              </Button>
-              <Button onClick={() => void onCreate()}>创建</Button>
-            </>
-          }
-        >
+      <Modal
+        title="创建 API Key"
+        open={creating}
+        onCancel={() => setCreating(false)}
+        onOk={() => void onCreate()}
+        destroyOnHidden
+      >
+        <Form form={form} layout="vertical">
           {formFields}
-        </Modal>
-      ) : null}
+        </Form>
+      </Modal>
 
-      {editing ? (
-        <Modal
-          title="编辑令牌"
-          onClose={() => setEditing(null)}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setEditing(null)}>
-                取消
-              </Button>
-              <Button onClick={() => void onUpdate()}>保存</Button>
-            </>
-          }
-        >
+      <Modal
+        title="编辑令牌"
+        open={!!editing}
+        onCancel={() => setEditing(null)}
+        onOk={() => void onUpdate()}
+        destroyOnHidden
+      >
+        <Form form={form} layout="vertical">
           {formFields}
-          <label className={styles.field}>
-            <span>状态</span>
-            <select
-              className={styles.select}
-              value={form.status}
-              onChange={(e) => setForm({ ...form, status: e.target.value })}
-            >
-              <option value="active">有效</option>
-              <option value="disabled">停用</option>
-            </select>
-          </label>
-        </Modal>
-      ) : null}
+          <Form.Item name="status" label="状态">
+            <Select
+              options={[
+                { value: 'active', label: '有效' },
+                { value: 'disabled', label: '停用' },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
 
-      {plaintext ? (
-        <Modal
-          title="请立即复制密钥"
-          onClose={() => setPlaintext(null)}
-          footer={<Button onClick={() => setPlaintext(null)}>我已保存</Button>}
-        >
-          <p className={styles.warn}>关闭后将无法再次查看明文。</p>
-          <code className={styles.secret}>{plaintext}</code>
-        </Modal>
-      ) : null}
+      <Modal
+        title="请立即复制密钥"
+        open={!!plaintext}
+        onCancel={() => setPlaintext(null)}
+        footer={[
+          <Button key="ok" type="primary" onClick={() => setPlaintext(null)}>
+            我已保存
+          </Button>,
+        ]}
+      >
+        <Typography.Paragraph type="danger">关闭后将无法再次查看明文。</Typography.Paragraph>
+        <Typography.Paragraph copyable code>
+          {plaintext}
+        </Typography.Paragraph>
+      </Modal>
     </>
   )
 }

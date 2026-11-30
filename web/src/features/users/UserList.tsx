@@ -1,149 +1,164 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { Button, Card, Form, Input, InputNumber, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import { Badge } from '../../components/ui/Badge'
-import { Button } from '../../components/ui/Button'
-import { EmptyState } from '../../components/ui/EmptyState'
-import { PageCard } from '../../components/ui/PageCard'
-import { TextField } from '../../components/ui/TextField'
 import type { ConsoleUser, Role } from '../auth/types'
 import { ROLE_LABEL } from '../auth/types'
-import styles from './UserList.module.css'
 
 export function UserList() {
   const [rows, setRows] = useState<ConsoleUser[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-  const [displayName, setDisplayName] = useState('')
-  const [role, setRole] = useState<Role>('user')
-  const [balance, setBalance] = useState('0')
   const [busy, setBusy] = useState(false)
+  const [form] = Form.useForm<{
+    username: string
+    password: string
+    display_name?: string
+    role: Role
+    balance: number
+  }>()
 
   function load() {
     api
       .get<ConsoleUser[]>('/api/admin/users')
       .then(setRows)
-      .catch((err: Error) => setError(err.message))
+      .catch((err: Error) => message.error(err.message))
   }
 
   useEffect(() => {
     load()
   }, [])
 
-  async function onCreate(e: FormEvent) {
-    e.preventDefault()
+  async function onCreate(values: {
+    username: string
+    password: string
+    display_name?: string
+    role: Role
+    balance: number
+  }) {
     setBusy(true)
-    setError(null)
     try {
       await api.post('/api/admin/users', {
-        username: username.trim(),
-        password,
-        display_name: displayName.trim() || username.trim(),
-        role,
-        balance_micro: Math.round(Number(balance || '0') * 1_000_000),
+        username: values.username.trim(),
+        password: values.password,
+        display_name: values.display_name?.trim() || values.username.trim(),
+        role: values.role,
+        balance_micro: Math.round(Number(values.balance || 0) * 1_000_000),
       })
-      setUsername('')
-      setPassword('')
-      setDisplayName('')
-      setBalance('0')
+      form.resetFields()
+      message.success('已创建')
       load()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '创建失败')
+      message.error(err instanceof Error ? err.message : '创建失败')
     } finally {
       setBusy(false)
     }
   }
 
-  async function toggleStatus(u: ConsoleUser) {
-    const next = u.status === 'active' ? 'disabled' : 'active'
-    try {
-      await api.patch(`/api/admin/users/${u.id}`, { status: next })
-      load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '更新失败')
-    }
-  }
-
-  async function adjust(u: ConsoleUser, yuan: string) {
-    const delta = Math.round(Number(yuan || '0') * 1_000_000)
-    if (!delta) return
-    try {
-      await api.post(`/api/admin/users/${u.id}/adjust`, { delta_micro: delta, note: 'console' })
-      load()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '调账失败')
-    }
-  }
-
   return (
-    <PageCard title="用户管理" description="创建用户、启停账号、查看余额。">
-      {error ? <p className={styles.hint}>{error}</p> : null}
-      <form className={styles.form} onSubmit={(e) => void onCreate(e)}>
-        <TextField label="用户名" value={username} onChange={(e) => setUsername(e.target.value)} required />
-        <TextField label="密码" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-        <TextField label="显示名" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-        <label className={styles.selectLabel}>
-          角色
-          <select className={styles.select} value={role} onChange={(e) => setRole(e.target.value as Role)}>
-            <option value="user">用户</option>
-            <option value="admin">管理员</option>
-          </select>
-        </label>
-        <TextField
-          label="初始余额（元）"
-          value={balance}
-          onChange={(e) => setBalance(e.target.value)}
-          inputMode="decimal"
-        />
-        <Button disabled={busy} type="submit">
-          {busy ? '创建中…' : '创建用户'}
-        </Button>
-      </form>
-
-      {rows.length === 0 ? <EmptyState title="暂无用户">创建后将显示在此。</EmptyState> : null}
-      {rows.length > 0 ? (
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th>用户名</th>
-              <th>角色</th>
-              <th>租户</th>
-              <th>余额</th>
-              <th>状态</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((u) => (
-              <tr key={u.id}>
-                <td>
-                  <strong>{u.display_name || u.username}</strong>
-                  <div className={styles.mono}>{u.username}</div>
-                </td>
-                <td>{ROLE_LABEL[u.role] ?? u.role}</td>
-                <td className={styles.mono}>{u.tenant_id}</td>
-                <td>
-                  {u.currency} {(u.balance_micro / 1_000_000).toFixed(2)}
-                </td>
-                <td>
-                  <Badge tone={u.status === 'active' ? 'success' : 'neutral'}>{u.status}</Badge>
-                </td>
-                <td className={styles.rowActions}>
-                  <Button variant="ghost" onClick={() => void toggleStatus(u)}>
-                    {u.status === 'active' ? '停用' : '启用'}
-                  </Button>
-                  <Button variant="ghost" onClick={() => void adjust(u, '10')}>
-                    +10
-                  </Button>
-                  <Button variant="ghost" onClick={() => void adjust(u, '-10')}>
-                    -10
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-    </PageCard>
+    <Card title="用户管理">
+      <Typography.Paragraph type="secondary">创建用户、启停账号、查看余额。</Typography.Paragraph>
+      <Form
+        form={form}
+        layout="inline"
+        initialValues={{ role: 'user', balance: 0 }}
+        onFinish={(v) => void onCreate(v)}
+        style={{ marginBottom: 24, rowGap: 12 }}
+      >
+        <Form.Item name="username" rules={[{ required: true }]}>
+          <Input placeholder="用户名" />
+        </Form.Item>
+        <Form.Item name="password" rules={[{ required: true }]}>
+          <Input.Password placeholder="密码" />
+        </Form.Item>
+        <Form.Item name="display_name">
+          <Input placeholder="显示名" />
+        </Form.Item>
+        <Form.Item name="role">
+          <Select
+            style={{ width: 120 }}
+            options={[
+              { value: 'user', label: '用户' },
+              { value: 'admin', label: '管理员' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item name="balance">
+          <InputNumber min={0} placeholder="初始余额（元）" />
+        </Form.Item>
+        <Form.Item>
+          <Button type="primary" htmlType="submit" loading={busy}>
+            创建用户
+          </Button>
+        </Form.Item>
+      </Form>
+      <Table
+        rowKey="id"
+        dataSource={rows}
+        pagination={false}
+        locale={{ emptyText: '暂无用户' }}
+        columns={[
+          {
+            title: '用户名',
+            render: (_: unknown, u: ConsoleUser) => (
+              <Space direction="vertical" size={0}>
+                <Typography.Text strong>{u.display_name || u.username}</Typography.Text>
+                <Typography.Text code type="secondary">
+                  {u.username}
+                </Typography.Text>
+              </Space>
+            ),
+          },
+          { title: '角色', dataIndex: 'role', render: (r: Role) => ROLE_LABEL[r] ?? r },
+          { title: '租户', dataIndex: 'tenant_id', render: (id: string) => <Typography.Text code>{id}</Typography.Text> },
+          {
+            title: '余额',
+            render: (_: unknown, u: ConsoleUser) => `${u.currency} ${(u.balance_micro / 1_000_000).toFixed(2)}`,
+          },
+          {
+            title: '状态',
+            dataIndex: 'status',
+            render: (s: string) => <Tag color={s === 'active' ? 'success' : 'default'}>{s}</Tag>,
+          },
+          {
+            title: '操作',
+            render: (_: unknown, u: ConsoleUser) => (
+              <Space>
+                <Button
+                  type="link"
+                  onClick={() =>
+                    void api
+                      .patch(`/api/admin/users/${u.id}`, {
+                        status: u.status === 'active' ? 'disabled' : 'active',
+                      })
+                      .then(load)
+                      .catch((err: Error) => message.error(err.message))
+                  }
+                >
+                  {u.status === 'active' ? '停用' : '启用'}
+                </Button>
+                <Button
+                  type="link"
+                  onClick={() =>
+                    void api
+                      .post(`/api/admin/users/${u.id}/adjust`, { delta_micro: 10_000_000, note: 'console' })
+                      .then(load)
+                  }
+                >
+                  +10
+                </Button>
+                <Button
+                  type="link"
+                  onClick={() =>
+                    void api
+                      .post(`/api/admin/users/${u.id}/adjust`, { delta_micro: -10_000_000, note: 'console' })
+                      .then(load)
+                  }
+                >
+                  -10
+                </Button>
+              </Space>
+            ),
+          },
+        ]}
+      />
+    </Card>
   )
 }

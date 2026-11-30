@@ -1,69 +1,93 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { Button } from '../ui/Button'
+import {
+  ApiOutlined,
+  AuditOutlined,
+  ClusterOutlined,
+  DashboardOutlined,
+  KeyOutlined,
+  ProjectOutlined,
+  TeamOutlined,
+  UserOutlined,
+  WalletOutlined,
+} from '@ant-design/icons'
+import { Button, Layout, Menu, Typography } from 'antd'
+import { useMemo, type ReactNode } from 'react'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../features/auth/AuthContext'
 import type { Role } from '../../features/auth/types'
 import { ROLE_LABEL } from '../../features/auth/types'
 import styles from './AppShell.module.css'
 
-type NavItem = { to: string; label: string; end?: boolean; roles: Role[] }
+const { Sider, Content, Header } = Layout
+
+type NavItem = { key: string; label: string; icon: ReactNode; roles: Role[] }
 
 const nav: NavItem[] = [
-  { to: '/', label: '控制台', end: true, roles: ['admin', 'user'] },
-  { to: '/api-keys', label: '令牌', roles: ['user'] },
-  { to: '/projects', label: '项目', roles: ['user'] },
-  { to: '/usage', label: '用量', roles: ['admin', 'user'] },
-  { to: '/billing', label: '账单', roles: ['user'] },
-  { to: '/channels', label: '渠道', roles: ['admin'] },
-  { to: '/models', label: '模型', roles: ['admin'] },
-  { to: '/users', label: '用户', roles: ['admin'] },
-  { to: '/wallet', label: '钱包', roles: ['admin'] },
-  { to: '/audit', label: '审计', roles: ['admin'] },
-  { to: '/profile', label: '个人中心', roles: ['admin', 'user'] },
+  { key: '/', label: '控制台', icon: <DashboardOutlined />, roles: ['admin', 'user'] },
+  { key: '/api-keys', label: '令牌', icon: <KeyOutlined />, roles: ['user'] },
+  { key: '/projects', label: '项目', icon: <ProjectOutlined />, roles: ['user'] },
+  { key: '/usage', label: '用量', icon: <ApiOutlined />, roles: ['admin', 'user'] },
+  { key: '/billing', label: '账单', icon: <WalletOutlined />, roles: ['user'] },
+  { key: '/channels', label: '渠道', icon: <ClusterOutlined />, roles: ['admin'] },
+  { key: '/models', label: '模型', icon: <ApiOutlined />, roles: ['admin'] },
+  { key: '/users', label: '用户', icon: <TeamOutlined />, roles: ['admin'] },
+  { key: '/wallet', label: '钱包', icon: <WalletOutlined />, roles: ['admin'] },
+  { key: '/audit', label: '审计', icon: <AuditOutlined />, roles: ['admin'] },
+  { key: '/profile', label: '个人中心', icon: <UserOutlined />, roles: ['admin', 'user'] },
 ]
 
 export function AppShell() {
   const { session, logout } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const role = session!.role
-  const items = nav.filter((item) => item.roles.includes(role))
+  const items = useMemo(
+    () =>
+      nav
+        .filter((item) => item.roles.includes(role))
+        .map((item) => ({ key: item.key, icon: item.icon, label: item.label })),
+    [role],
+  )
 
-  function onLogout() {
-    logout()
-    navigate('/login', { replace: true })
-  }
+  const selected = items.find((i) =>
+    i.key === '/' ? location.pathname === '/' : location.pathname.startsWith(i.key),
+  )?.key
 
   return (
-    <div className={styles.shell}>
-      <aside className={styles.sidebar}>
+    <Layout className={styles.shell}>
+      <Sider breakpoint="lg" collapsedWidth={64} theme="light" className={styles.sider}>
         <div className={styles.brand}>
           <span className={styles.brandMark}>AI</span>
           <div>
-            <strong>聚合平台</strong>
-            <p>{ROLE_LABEL[role]}</p>
+            <Typography.Text strong>聚合平台</Typography.Text>
+            <Typography.Paragraph type="secondary" className={styles.role}>
+              {ROLE_LABEL[role]}
+            </Typography.Paragraph>
           </div>
         </div>
-        <nav className={styles.nav}>
-          {items.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) => (isActive ? `${styles.link} ${styles.active}` : styles.link)}
-            >
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
-        <div className={styles.footer}>
-          <span className={styles.user}>{session!.displayName}</span>
-          <Button variant="ghost" onClick={onLogout}>
+        <Menu
+          mode="inline"
+          selectedKeys={selected ? [selected] : []}
+          items={items}
+          onClick={({ key }) => navigate(key)}
+        />
+      </Sider>
+      <Layout>
+        <Header className={styles.header}>
+          <Typography.Text type="secondary">{session!.displayName}</Typography.Text>
+          <Button
+            type="link"
+            onClick={() => {
+              logout()
+              navigate('/login', { replace: true })
+            }}
+          >
             退出
           </Button>
-        </div>
-      </aside>
-      <main className={styles.main}>
-        <Outlet />
-      </main>
-    </div>
+        </Header>
+        <Content className={styles.main}>
+          <Outlet />
+        </Content>
+      </Layout>
+    </Layout>
   )
 }

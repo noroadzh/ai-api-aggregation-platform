@@ -18,7 +18,7 @@
 | `src/app/` | 应用壳：路由、Provider、全局布局挂载 |
 | `src/pages/` | 路由页面（薄）：组装 feature，少含业务细节 |
 | `src/features/<name>/` | 功能切片：该域的 components / hooks / api / types |
-| `src/components/ui/` | 无业务共享 UI 原语（Button、Input、Table…） |
+| `src/components/ui/` | 可选薄封装；默认组件库见 [ADR 0005](./0005-antd-console-ui.md)（Ant Design） |
 | `src/components/layout/` | 布局组件（AppShell、PageHeader、Nav） |
 | `src/api/` | 跨功能 HTTP client 与错误映射 |
 | `src/hooks/` | 跨功能 hooks |
@@ -43,4 +43,4 @@
 ## 否决
 
 - 仅 `pages/` + 巨型组件：难复用
-- 过早上大型 UI 框架强绑定：MVP 先自研 ui 原语，必要时再引入
+- ~~过早上大型 UI 框架强绑定~~ → **已修订**：控制台采用 Ant Design（[ADR 0005](./0005-antd-console-ui.md)）；本 ADR 仍约束目录切片

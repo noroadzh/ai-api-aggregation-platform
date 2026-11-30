@@ -1,9 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { Alert, Button, Card, Form, Input, Space, Typography } from 'antd'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../../api/client'
-import { Button } from '../../components/ui/Button'
-import { PageCard } from '../../components/ui/PageCard'
-import { TextField } from '../../components/ui/TextField'
 import { useAuth } from './AuthContext'
 import { ROLE_HOME } from './types'
 import styles from './LoginPanel.module.css'
@@ -14,13 +12,11 @@ export function LoginPanel() {
   const { login, register, session } = useAuth()
   const navigate = useNavigate()
   const [mode, setMode] = useState<Mode>('login')
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-  const [displayName, setDisplayName] = useState('')
   const [allowRegister, setAllowRegister] = useState(false)
   const [oidcURL, setOidcURL] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [form] = Form.useForm<{ username: string; password: string; displayName?: string }>()
 
   useEffect(() => {
     api
@@ -36,15 +32,14 @@ export function LoginPanel() {
     if (session) navigate(ROLE_HOME[session.role], { replace: true })
   }, [session, navigate])
 
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault()
+  async function onFinish(values: { username: string; password: string; displayName?: string }) {
     setBusy(true)
     setError(null)
     try {
       if (mode === 'login') {
-        await login(username.trim(), password)
+        await login(values.username.trim(), values.password)
       } else {
-        await register(username.trim(), password, displayName.trim() || undefined)
+        await register(values.username.trim(), values.password, values.displayName?.trim() || undefined)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败')
@@ -55,69 +50,47 @@ export function LoginPanel() {
 
   return (
     <div className={styles.wrap}>
-      <PageCard
-        title="聚合平台"
-        description={mode === 'login' ? '使用账号密码登录控制台。' : '创建用户账号（自助注册）。'}
-      >
+      <Card title="聚合平台" style={{ maxWidth: 420, width: '100%' }}>
+        <Typography.Paragraph type="secondary">
+          {mode === 'login' ? '使用账号密码登录控制台。' : '创建用户账号（自助注册）。'}
+        </Typography.Paragraph>
         {allowRegister ? (
-          <div className={styles.tabs}>
-            <button
-              type="button"
-              className={mode === 'login' ? styles.tabActive : styles.tab}
-              onClick={() => setMode('login')}
-            >
+          <Space style={{ marginBottom: 16 }}>
+            <Button type={mode === 'login' ? 'primary' : 'default'} onClick={() => setMode('login')}>
               登录
-            </button>
-            <button
-              type="button"
-              className={mode === 'register' ? styles.tabActive : styles.tab}
-              onClick={() => setMode('register')}
-            >
+            </Button>
+            <Button type={mode === 'register' ? 'primary' : 'default'} onClick={() => setMode('register')}>
               注册
-            </button>
-          </div>
+            </Button>
+          </Space>
         ) : null}
-        {error ? <p className={styles.error}>{error}</p> : null}
-        <form className={styles.form} onSubmit={(e) => void onSubmit(e)}>
-          <TextField
-            label="用户名"
-            name="username"
-            autoComplete="username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            required
-          />
+        {error ? <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} /> : null}
+        <Form form={form} layout="vertical" onFinish={(v) => void onFinish(v)}>
+          <Form.Item name="username" label="用户名" rules={[{ required: true, message: '请输入用户名' }]}>
+            <Input autoComplete="username" />
+          </Form.Item>
           {mode === 'register' ? (
-            <TextField
-              label="显示名（可选）"
-              name="displayName"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-            />
+            <Form.Item name="displayName" label="显示名（可选）">
+              <Input />
+            </Form.Item>
           ) : null}
-          <TextField
-            label="密码"
-            name="password"
-            type="password"
-            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-          <Button disabled={busy || !username || !password} type="submit">
-            {busy ? '提交中…' : mode === 'login' ? '登录' : '注册并进入'}
+          <Form.Item name="password" label="密码" rules={[{ required: true, message: '请输入密码' }]}>
+            <Input.Password autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
+          </Form.Item>
+          <Button type="primary" htmlType="submit" block loading={busy}>
+            {mode === 'login' ? '登录' : '注册并进入'}
           </Button>
-        </form>
+        </Form>
         {oidcURL ? (
-          <p className={styles.hint}>
+          <Typography.Paragraph style={{ marginTop: 16 }}>
             <a href={oidcURL}>使用企业 OIDC 登录</a>
-          </p>
+          </Typography.Paragraph>
         ) : null}
-        <p className={styles.hint}>
+        <Typography.Paragraph type="secondary" style={{ marginTop: 16, marginBottom: 0 }}>
           演示：admin / admin-demo（管理）；user / user-demo（用户）
           {!allowRegister ? ' · 当前未开放注册' : ''}
-        </p>
-      </PageCard>
+        </Typography.Paragraph>
+      </Card>
     </div>
   )
 }

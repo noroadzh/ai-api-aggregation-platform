@@ -1,11 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Button, Card, Form, Input, InputNumber, Table, Tag, Typography, message } from 'antd'
+import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import { Badge } from '../../components/ui/Badge'
-import { Button } from '../../components/ui/Button'
-import { EmptyState } from '../../components/ui/EmptyState'
-import { PageCard } from '../../components/ui/PageCard'
-import { TextField } from '../../components/ui/TextField'
-import styles from './WalletPanel.module.css'
 
 type RedeemCode = {
   code: string
@@ -19,81 +14,83 @@ type RedeemCode = {
 
 export function WalletPanel() {
   const [codes, setCodes] = useState<RedeemCode[]>([])
-  const [amount, setAmount] = useState('10')
-  const [count, setCount] = useState('1')
-  const [note, setNote] = useState('')
-  const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [form] = Form.useForm<{ amount: number; count: number; note?: string }>()
 
   const load = useCallback(() => {
     api
       .get<RedeemCode[]>('/api/admin/redeem-codes')
       .then(setCodes)
-      .catch((err: Error) => setError(err.message))
+      .catch((err: Error) => message.error(err.message))
   }, [])
 
   useEffect(() => {
     load()
   }, [load])
 
-  async function onCreate(e: FormEvent) {
-    e.preventDefault()
+  async function onCreate(values: { amount: number; count: number; note?: string }) {
     setBusy(true)
-    setError(null)
     try {
       await api.post('/api/admin/redeem-codes', {
-        amount_micro: Math.round(Number(amount || '0') * 1_000_000),
-        count: Number(count || '1'),
-        note,
+        amount_micro: Math.round(Number(values.amount || 0) * 1_000_000),
+        count: Number(values.count || 1),
+        note: values.note || '',
         currency: 'USD',
       })
-      setNote('')
+      form.resetFields()
+      message.success('已生成')
       load()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '创建失败')
+      message.error(err instanceof Error ? err.message : '创建失败')
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <PageCard title="钱包 / 充值码" description="生成充值码；用户在个人中心兑换。调账见用户管理。">
-      {error ? <p className={styles.hint}>{error}</p> : null}
-      <form className={styles.form} onSubmit={(e) => void onCreate(e)}>
-        <TextField label="面额（元）" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
-        <TextField label="数量" value={count} onChange={(e) => setCount(e.target.value)} inputMode="numeric" />
-        <TextField label="备注" value={note} onChange={(e) => setNote(e.target.value)} />
-        <Button disabled={busy} type="submit">
-          {busy ? '生成中…' : '生成充值码'}
-        </Button>
-      </form>
-      {codes.length === 0 ? <EmptyState title="暂无充值码">生成后显示在此。</EmptyState> : null}
-      {codes.length > 0 ? (
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th>码</th>
-              <th>面额</th>
-              <th>状态</th>
-              <th>兑换人</th>
-            </tr>
-          </thead>
-          <tbody>
-            {codes.map((c) => (
-              <tr key={c.code}>
-                <td className={styles.mono}>{c.code}</td>
-                <td>
-                  {c.currency} {(c.amount_micro / 1_000_000).toFixed(2)}
-                </td>
-                <td>
-                  <Badge tone={c.status === 'unused' ? 'success' : 'neutral'}>{c.status}</Badge>
-                </td>
-                <td>{c.redeemed_by || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-    </PageCard>
+    <Card title="钱包 / 充值码">
+      <Typography.Paragraph type="secondary">生成充值码；用户在个人中心兑换。调账见用户管理。</Typography.Paragraph>
+      <Form
+        form={form}
+        layout="inline"
+        initialValues={{ amount: 10, count: 1 }}
+        onFinish={(v) => void onCreate(v)}
+        style={{ marginBottom: 24, rowGap: 12 }}
+      >
+        <Form.Item name="amount" label="面额（元）">
+          <InputNumber min={0} step={0.01} />
+        </Form.Item>
+        <Form.Item name="count" label="数量">
+          <InputNumber min={1} />
+        </Form.Item>
+        <Form.Item name="note" label="备注">
+          <Input />
+        </Form.Item>
+        <Form.Item>
+          <Button type="primary" htmlType="submit" loading={busy}>
+            生成充值码
+          </Button>
+        </Form.Item>
+      </Form>
+      <Table
+        rowKey="code"
+        dataSource={codes}
+        pagination={false}
+        locale={{ emptyText: '暂无充值码' }}
+        columns={[
+          { title: '码', dataIndex: 'code', render: (c: string) => <Typography.Text code copyable>{c}</Typography.Text> },
+          {
+            title: '面额',
+            render: (_: unknown, c: RedeemCode) => `${c.currency} ${(c.amount_micro / 1_000_000).toFixed(2)}`,
+          },
+          {
+            title: '状态',
+            dataIndex: 'status',
+            render: (s: string) => <Tag color={s === 'unused' ? 'success' : 'default'}>{s}</Tag>,
+          },
+          { title: '兑换人', dataIndex: 'redeemed_by', render: (v?: string) => v || '—' },
+        ]}
+      />
+    </Card>
   )
 }

@@ -1,10 +1,8 @@
+import { Card, Col, Row, Statistic, Tag, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import { Badge } from '../../components/ui/Badge'
-import { PageCard } from '../../components/ui/PageCard'
-import { useAuth } from '../auth/AuthContext'
 import type { Channel, UsageSummary } from '../../types/api'
-import styles from './OverviewPanel.module.css'
+import { useAuth } from '../auth/AuthContext'
 
 export function OverviewPanel() {
   const { session } = useAuth()
@@ -83,43 +81,53 @@ export function OverviewPanel() {
   }, [role])
 
   return (
-    <PageCard
-      title="总览"
-      description={role === 'admin' ? '管理视角：健康与渠道。' : '用户视角：用量概况。'}
-    >
-      <div className={styles.grid}>
-        <div className={styles.metric}>
-          <span>网关健康</span>
-          <strong>{healthError ? '不可用' : (health ?? '检查中…')}</strong>
-          {healthError ? <p className={styles.hint}>{healthError}</p> : <Badge tone="success">/healthz</Badge>}
-        </div>
+    <Card title="总览">
+      <Typography.Paragraph type="secondary">
+        {role === 'admin' ? '管理视角：健康与渠道。' : '用户视角：用量概况。'}
+      </Typography.Paragraph>
+      <Row gutter={[16, 16]}>
+        <Col xs={24} sm={12} md={8}>
+          <Card size="small">
+            <Statistic title="网关健康" value={healthError ? '不可用' : (health ?? '检查中…')} />
+            {healthError ? (
+              <Typography.Text type="danger">{healthError}</Typography.Text>
+            ) : (
+              <Tag color="success">/healthz</Tag>
+            )}
+          </Card>
+        </Col>
         {role === 'admin' ? (
           <>
-            <div className={styles.metric}>
-              <span>部署形态</span>
-              <strong>{deployMode}</strong>
-            </div>
-            <div className={styles.metric}>
-              <span>启用渠道</span>
-              <strong>{channelCount}</strong>
-            </div>
+            <Col xs={24} sm={12} md={8}>
+              <Card size="small">
+                <Statistic title="部署形态" value={deployMode} />
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} md={8}>
+              <Card size="small">
+                <Statistic title="启用渠道" value={channelCount} />
+              </Card>
+            </Col>
           </>
         ) : (
-          <div className={styles.metric}>
-            <span>余额</span>
-            <strong>{balanceLabel}</strong>
-          </div>
+          <Col xs={24} sm={12} md={8}>
+            <Card size="small">
+              <Statistic title="余额" value={balanceLabel} />
+            </Card>
+          </Col>
         )}
-        <div className={styles.metric}>
-          <span>计量请求数</span>
-          <strong>{usageCount}</strong>
-        </div>
-        <div className={styles.metric}>
-          <span>登录用户</span>
-          <strong>{session!.username}</strong>
-          <Badge tone="accent">{session!.role}</Badge>
-        </div>
-      </div>
-    </PageCard>
+        <Col xs={24} sm={12} md={8}>
+          <Card size="small">
+            <Statistic title="计量请求数" value={usageCount} />
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} md={8}>
+          <Card size="small">
+            <Statistic title="登录用户" value={session!.username} />
+            <Tag color="blue">{session!.role}</Tag>
+          </Card>
+        </Col>
+      </Row>
+    </Card>
   )
 }

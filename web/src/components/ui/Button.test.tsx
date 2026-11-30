@@ -4,7 +4,7 @@ import { Button } from './Button'
 
 describe('Button', () => {
   it('renders children', () => {
-    render(<Button>保存</Button>)
-    expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument()
+    render(<Button>Save</Button>)
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
   })
 })

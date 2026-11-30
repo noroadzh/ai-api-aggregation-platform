@@ -1,29 +1,21 @@
+import { Button, Card, Form, Input, InputNumber, Modal, Table, Typography, message } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import { Button } from '../../components/ui/Button'
-import { EmptyState } from '../../components/ui/EmptyState'
-import { Modal } from '../../components/ui/Modal'
-import { PageCard } from '../../components/ui/PageCard'
-import { TextField } from '../../components/ui/TextField'
 import type { Project } from '../../types/api'
-import styles from './ProjectList.module.css'
 
 export function ProjectList() {
   const [projects, setProjects] = useState<Project[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [name, setName] = useState('新项目')
-  const [maxReq, setMaxReq] = useState('0')
-  const [maxTok, setMaxTok] = useState('0')
+  const [form] = Form.useForm<{ name: string; max_requests?: number; max_tokens?: number }>()
 
   const load = useCallback(() => {
+    setLoading(true)
     api
       .get<Project[]>('/api/tenant/projects')
-      .then((data) => {
-        setProjects(data)
-        setError(null)
-      })
-      .catch((err: Error) => setError(err.message))
+      .then(setProjects)
+      .catch((err: Error) => message.error(err.message))
+      .finally(() => setLoading(false))
   }, [])
 
   useEffect(() => {
@@ -31,79 +23,71 @@ export function ProjectList() {
   }, [load])
 
   async function onCreate() {
+    const values = await form.validateFields()
     await api.post<Project>('/api/tenant/projects', {
-      name: name.trim() || '未命名项目',
-      max_requests: Number(maxReq) || 0,
-      max_tokens: Number(maxTok) || 0,
+      name: values.name.trim() || '未命名项目',
+      max_requests: Number(values.max_requests) || 0,
+      max_tokens: Number(values.max_tokens) || 0,
     })
     setCreating(false)
-    setName('新项目')
-    setMaxReq('0')
-    setMaxTok('0')
+    form.resetFields()
+    message.success('已创建')
     load()
   }
 
   return (
     <>
-      <PageCard
+      <Card
         title="项目"
-        description="项目维度配额与成本归集。创建 Key 时可绑定项目。"
-        actions={<Button onClick={() => setCreating(true)}>创建项目</Button>}
+        extra={
+          <Button
+            type="primary"
+            onClick={() => {
+              form.setFieldsValue({ name: '新项目', max_requests: 0, max_tokens: 0 })
+              setCreating(true)
+            }}
+          >
+            创建项目
+          </Button>
+        }
       >
-        {error ? <p className={styles.hint}>{error}</p> : null}
-        {!error && projects.length === 0 ? (
-          <EmptyState title="尚无项目">创建后可为部门/产品线绑定独立配额与 Key。</EmptyState>
-        ) : null}
-        {projects.length > 0 ? (
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>ID</th>
-                <th>请求上限</th>
-                <th>Token 上限</th>
-              </tr>
-            </thead>
-            <tbody>
-              {projects.map((p) => (
-                <tr key={p.id}>
-                  <td>{p.name}</td>
-                  <td className={styles.mono}>{p.id}</td>
-                  <td>{p.max_requests || '不限'}</td>
-                  <td>{p.max_tokens || '不限'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : null}
-      </PageCard>
+        <Typography.Paragraph type="secondary">项目维度配额与成本归集。创建 Key 时可绑定项目。</Typography.Paragraph>
+        <Table
+          rowKey="id"
+          loading={loading}
+          dataSource={projects}
+          pagination={false}
+          locale={{ emptyText: '尚无项目' }}
+          columns={[
+            { title: '名称', dataIndex: 'name' },
+            { title: 'ID', dataIndex: 'id', render: (id: string) => <Typography.Text code>{id}</Typography.Text> },
+            {
+              title: '请求上限',
+              dataIndex: 'max_requests',
+              render: (v: number) => (v ? v : '不限'),
+            },
+            {
+              title: 'Token 上限',
+              dataIndex: 'max_tokens',
+              render: (v: number) => (v ? v : '不限'),
+            },
+          ]}
+        />
+      </Card>
 
-      {creating ? (
-        <Modal
-          title="创建项目"
-          onClose={() => setCreating(false)}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setCreating(false)}>
-                取消
-              </Button>
-              <Button onClick={() => void onCreate()}>创建</Button>
-            </>
-          }
-        >
-          <TextField label="名称" value={name} onChange={(e) => setName(e.target.value)} />
-          <TextField
-            label="请求上限（0=不限）"
-            value={maxReq}
-            onChange={(e) => setMaxReq(e.target.value)}
-          />
-          <TextField
-            label="Token 上限（0=不限）"
-            value={maxTok}
-            onChange={(e) => setMaxTok(e.target.value)}
-          />
-        </Modal>
-      ) : null}
+      <Modal title="创建项目" open={creating} onCancel={() => setCreating(false)} onOk={() => void onCreate()}>
+        <Form form={form} layout="vertical">
+          <Form.Item name="name" label="名称" rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item name="max_requests" label="请求上限（0=不限）">
+            <InputNumber min={0} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="max_tokens" label="Token 上限（0=不限）">
+            <InputNumber min={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </>
   )
 }

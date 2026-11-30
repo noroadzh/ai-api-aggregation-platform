@@ -1,121 +1,104 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { Alert, Button, Card, Col, Form, Input, Row, Statistic, Typography, message } from 'antd'
+import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import { Button } from '../../components/ui/Button'
-import { PageCard } from '../../components/ui/PageCard'
-import { TextField } from '../../components/ui/TextField'
 import type { ConsoleUser } from '../auth/types'
 import { ROLE_LABEL } from '../auth/types'
-import styles from './ProfilePanel.module.css'
 
 export function ProfilePanel() {
   const [user, setUser] = useState<ConsoleUser | null>(null)
-  const [displayName, setDisplayName] = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [ok, setOk] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [redeemCode, setRedeemCode] = useState('')
+  const [profileForm] = Form.useForm<{ display_name: string; password?: string }>()
+  const [redeemForm] = Form.useForm<{ code: string }>()
 
   function reloadMe() {
     api
       .get<ConsoleUser>('/api/auth/me')
       .then((u) => {
         setUser(u)
-        setDisplayName(u.display_name)
+        profileForm.setFieldsValue({ display_name: u.display_name })
       })
-      .catch((err: Error) => setError(err.message))
+      .catch((err: Error) => message.error(err.message))
   }
 
   useEffect(() => {
     reloadMe()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault()
+  async function onSave(values: { display_name: string; password?: string }) {
     setBusy(true)
-    setError(null)
-    setOk(null)
     try {
-      const body: { display_name?: string; password?: string } = { display_name: displayName }
-      if (password) body.password = password
+      const body: { display_name?: string; password?: string } = { display_name: values.display_name }
+      if (values.password) body.password = values.password
       const next = await api.patch<ConsoleUser>('/api/auth/me', body)
       setUser(next)
-      setPassword('')
-      setOk('已保存')
+      profileForm.setFieldsValue({ password: undefined })
+      message.success('已保存')
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存失败')
+      message.error(err instanceof Error ? err.message : '保存失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onRedeem(values: { code: string }) {
+    setBusy(true)
+    try {
+      await api.post('/api/tenant/wallet/redeem', { code: values.code.trim() })
+      redeemForm.resetFields()
+      message.success('兑换成功')
+      reloadMe()
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '兑换失败')
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <PageCard title="个人中心" description="查看余额与账号资料。">
-      {error ? <p className={styles.hint}>{error}</p> : null}
-      {ok ? <p className={styles.ok}>{ok}</p> : null}
+    <Card title="个人中心">
+      <Typography.Paragraph type="secondary">查看余额与账号资料。</Typography.Paragraph>
       {user ? (
-        <div className={styles.grid}>
-          <div>
-            <span>用户名</span>
-            <strong>{user.username}</strong>
-          </div>
-          <div>
-            <span>角色</span>
-            <strong>{ROLE_LABEL[user.role] ?? user.role}</strong>
-          </div>
-          <div>
-            <span>租户</span>
-            <strong className={styles.mono}>{user.tenant_id}</strong>
-          </div>
-          <div>
-            <span>余额</span>
-            <strong>
-              {user.currency} {(user.balance_micro / 1_000_000).toFixed(2)}
-            </strong>
-          </div>
-        </div>
-      ) : null}
-      <form className={styles.form} onSubmit={(e) => void onSubmit(e)}>
-        <TextField label="显示名" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-        <TextField
-          label="新密码（留空不改）"
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          autoComplete="new-password"
-        />
-        <Button disabled={busy} type="submit">
-          {busy ? '保存中…' : '保存'}
+        <Row gutter={16} style={{ marginBottom: 24 }}>
+          <Col span={6}>
+            <Statistic title="用户名" value={user.username} />
+          </Col>
+          <Col span={6}>
+            <Statistic title="角色" value={ROLE_LABEL[user.role] ?? user.role} />
+          </Col>
+          <Col span={6}>
+            <Statistic title="租户" value={user.tenant_id} />
+          </Col>
+          <Col span={6}>
+            <Statistic title="余额" value={`${user.currency} ${(user.balance_micro / 1_000_000).toFixed(2)}`} />
+          </Col>
+        </Row>
+      ) : (
+        <Alert type="info" message="加载中…" showIcon style={{ marginBottom: 16 }} />
+      )}
+      <Form form={profileForm} layout="vertical" onFinish={(v) => void onSave(v)} style={{ maxWidth: 420 }}>
+        <Form.Item name="display_name" label="显示名">
+          <Input />
+        </Form.Item>
+        <Form.Item name="password" label="新密码（留空不改）">
+          <Input.Password autoComplete="new-password" />
+        </Form.Item>
+        <Button type="primary" htmlType="submit" loading={busy}>
+          保存
         </Button>
-      </form>
+      </Form>
       {user?.role === 'user' ? (
-        <form
-          className={styles.form}
-          onSubmit={(e) => {
-            e.preventDefault()
-            void (async () => {
-              setBusy(true)
-              setError(null)
-              setOk(null)
-              try {
-                await api.post('/api/tenant/wallet/redeem', { code: redeemCode.trim() })
-                setRedeemCode('')
-                setOk('兑换成功')
-                reloadMe()
-              } catch (err) {
-                setError(err instanceof Error ? err.message : '兑换失败')
-              } finally {
-                setBusy(false)
-              }
-            })()
-          }}
-        >
-          <TextField label="充值码" value={redeemCode} onChange={(e) => setRedeemCode(e.target.value)} required />
-          <Button disabled={busy} type="submit">
-            兑换
-          </Button>
-        </form>
+        <Form form={redeemForm} layout="inline" onFinish={(v) => void onRedeem(v)} style={{ marginTop: 24 }}>
+          <Form.Item name="code" rules={[{ required: true, message: '请输入充值码' }]}>
+            <Input placeholder="充值码" />
+          </Form.Item>
+          <Form.Item>
+            <Button htmlType="submit" loading={busy}>
+              兑换
+            </Button>
+          </Form.Item>
+        </Form>
       ) : null}
-    </PageCard>
+    </Card>
   )
 }
