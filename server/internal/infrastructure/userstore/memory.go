@@ -230,6 +230,39 @@ func (m *Memory) CreditUser(username string, micro int64) (entity.User, error) {
 	return rec.User, nil
 }
 
+// EnsureOIDCUser finds or creates an active user for SSO email (username = email local or full email).
+func (m *Memory) EnsureOIDCUser(email, display string) (entity.User, error) {
+	email = strings.TrimSpace(strings.ToLower(email))
+	if email == "" || !strings.Contains(email, "@") {
+		return entity.User{}, fmt.Errorf("invalid_email")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rec, ok := m.byUser[email]; ok {
+		if rec.Status != "active" {
+			rec.Status = "active"
+			rec.EmailVerified = true
+			m.persistRec(rec)
+		}
+		return rec.User, nil
+	}
+	// random password; OIDC users authenticate via IdP
+	pass := randomID() + randomID()
+	if display == "" {
+		display = email
+	}
+	if err := m.createUnlocked(email, pass, display, entity.UserRoleUser, "", m.bonusMicro, "USD", true); err != nil {
+		return entity.User{}, err
+	}
+	rec := m.byUser[email]
+	rec.Email = email
+	rec.EmailVerified = true
+	rec.Status = "active"
+	rec.VerifyToken = ""
+	m.persistRec(rec)
+	return rec.User, nil
+}
+
 func (m *Memory) AdjustBalance(id string, delta int64) (entity.User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

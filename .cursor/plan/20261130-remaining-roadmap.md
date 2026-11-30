@@ -12,10 +12,10 @@
 | P10 | `api-key-pg` | API Key 元数据与哈希落库；控制面与数据面同源 | P1 | **已完成** |
 | P11 | `channel-secret-kms` | 渠道上游 Key 加密落库（`channel_secrets`），禁明文 YAML 长期存 | P1 | **已完成** |
 | P12 | `invoice-ledger-pg` | 账单/账本行落 PG；对账导出读库 | P1 | **已完成** |
-| P13 | `observability-metrics` | Prometheus 指标 + 基础 Grafana 说明；可选 OTel | P2 | **已完成**（`/metrics`；OTel 未做） |
+| P13 | `observability-metrics` | Prometheus 指标 + 基础 Grafana 说明；可选 OTel | P2 | **已完成**（`/metrics`；OTel 文档说明未内置 SDK） |
 | P14 | `alert-rules-engine` | 错误率/渠道连续失败规则（不止事件 webhook） | P2 | **已完成**（连续失败） |
-| P15 | `auth-oidc-email` | OIDC/邮箱验证（企业项） | P2 | **已完成**（邮箱验证全量；OIDC 授权跳转，换票待 IdP） |
-| P16 | `openspec-archive-sync` | 归档 P1–P6 + user-console-auth，同步主规格 | P0（穿插） | 待办 |
+| P15 | `auth-oidc-email` | OIDC/邮箱验证（企业项） | P2 | **已完成**（邮箱验证 + OIDC 换票/dev bypass） |
+| P16 | `openspec-archive-sync` | 归档 P1–P6 + user-console-auth，同步主规格 | P0（穿插） | **已完成** |
 | P17 | `docs-readme-sync` | README 账号/进度与实现一致 | P0（穿插） | **已完成** |
 
 ## 本轮（P7+P8+P17）— 已完成

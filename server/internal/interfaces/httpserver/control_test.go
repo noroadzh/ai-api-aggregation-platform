@@ -533,6 +533,45 @@ func TestEmailVerifyFlow(t *testing.T) {
 	_ = loginToken(t, ts, "/api/auth/login", "newbie", "pass1234")
 }
 
+func TestOIDCDevBypassLogin(t *testing.T) {
+	cfg := &conf.File{
+		Auth: conf.Auth{
+			AllowRegister: true,
+			OIDC: conf.OIDC{
+				Issuer: "https://idp.example", ClientID: "cli", RedirectURL: "http://localhost/cb",
+				AllowDevBypass: true,
+			},
+		},
+		APIKeys: []conf.APIKeyPlain{{ID: "k1", TenantID: "t1", Key: "sk-test", Prefix: "sk-te"}},
+	}
+	auth := authn.NewStore(cfg.APIKeys)
+	store := controlstore.NewMemory(cfg, auth, nil)
+	meter := metering.NewMemory()
+	ctrl := control.New(store, meter, cfg.DomainPriceBook())
+	users := userstore.NewMemory(cfg)
+	ctrl.SetUsers(users)
+	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
+	srv := httpserver.New(auth, chat.New(routing.New(nil, nil, nil), reg, meter, cfg.DomainPriceBook()), catalog.New(nil), meter, ctrl, nil)
+	o := cfg.Auth.OIDC
+	srv.SetOIDC(&o)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	res, err := http.Get(ts.URL + "/api/auth/oidc/callback?code=dev&email=sso@example.com&name=SSO")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("callback %d", res.StatusCode)
+	}
+	var body map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&body)
+	if body["token"] == nil || body["token"] == "" {
+		t.Fatalf("body=%v", body)
+	}
+}
+
 func TestChannelAndAliasCRUD(t *testing.T) {
 	ts := buildWithControl(t)
 	defer ts.Close()

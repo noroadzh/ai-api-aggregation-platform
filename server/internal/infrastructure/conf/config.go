@@ -34,10 +34,11 @@ type Auth struct {
 }
 
 type OIDC struct {
-	Issuer       string `yaml:"issuer"`
-	ClientID     string `yaml:"client_id"`
-	ClientSecret string `yaml:"client_secret"`
-	RedirectURL  string `yaml:"redirect_url"`
+	Issuer         string `yaml:"issuer"`
+	ClientID       string `yaml:"client_id"`
+	ClientSecret   string `yaml:"client_secret"`
+	RedirectURL    string `yaml:"redirect_url"`
+	AllowDevBypass bool   `yaml:"allow_dev_bypass"` // local only: code=dev&email=
 }
 
 type Secrets struct {

@@ -31,7 +31,7 @@
 
 **控制台演示账号：** `admin` / `admin-demo`，`user` / `user-demo`。
 
-**后续：** P16 OpenSpec 归档；OIDC 完整换票需真实 IdP。见 [`.cursor/plan/20261130-p9-p15.md`](./.cursor/plan/20261130-p9-p15.md)。
+**规格：** 主规格见 [`openspec/specs/`](./openspec/specs/)；已实现 change 均已归档。可观测说明 [`docs/04-运维与运营/可观测性.md`](./docs/04-运维与运营/可观测性.md)。OIDC 本地可用 `auth.oidc.allow_dev_bypass`（`code=dev&email=`）。
 
 ## 仓库结构
 
