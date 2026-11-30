@@ -1,0 +1,23 @@
+---
+description: 行为口径权威顺序；冲突时按规格、设计文档、代码取舍
+alwaysApply: true
+---
+
+# 口径与变更
+
+本仓库是商用多供应商结算的平台级 AI Gateway（Go + React）。双形态同源、绿场自研（见 `docs/adr/0001-dual-form-greenfield.md`）。
+
+行为冲突时按此顺序取舍，并说明差异（不要静默改口径）：
+
+1. `openspec/specs/`（及进行中的 `openspec/changes/<name>/` delta）
+2. `docs/02-需求与设计/概要设计.md`（含硬规则 R-1～R-8；与详设冲突时以概设为准）
+3. `docs/02-需求与设计/详细设计.md`
+4. 当前代码与测试
+
+新行为先补 OpenSpec，再改代码。概要设计与详细设计含计费、密钥、供应商结算等细节时仅内部使用，不写入客户交付物。
+
+开发流（与 `dev-workflow` / `openspec-plan-workflow` / `superpowers-mapping` 一致）：
+
+**Cursor Plan 模式**对齐 → **Superpowers** 过程 skill → **OpenSpec** 契约 → **`.cursor/plan`** 施工单 → 子代理实现与验收。
+
+用户明示指令优先于本规则与 Superpowers 默认习惯。

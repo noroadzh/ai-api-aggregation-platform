@@ -1,0 +1,17 @@
+---
+description: 服务端与前端分目录存放及对应写权限代理
+alwaysApply: true
+---
+
+# 代码布局
+
+| 程序 | 根目录 | 默认实现代理 |
+|---|---|---|
+| Go 服务 | `server/` | `golang-senior` |
+| React+TS 前端 | `web/` | `frontend-react` |
+
+禁止把前端工程建在 `server/`，禁止把 Go 服务建在 `web/`，禁止在仓库根散落 `src/` 业务代码。
+
+跨端改动拆成两个 `.cursor/plan` 任务（或同一 plan 内分 Task），分别交给上述代理；同一文件同一时刻一个写者。
+
+共享契约变更：走统一开发流（Plan 模式可选 → Superpowers → **先 OpenSpec** → `.cursor/plan`）后，再改 `server/` / `web/`；先更新 OpenSpec / 后端 API 形状，再改前端消费方。详见 `dev-workflow.mdc`。

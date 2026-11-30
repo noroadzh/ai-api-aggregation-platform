@@ -1,0 +1,28 @@
+---
+description: 本仓库统一开发流：Cursor Plan 模式 × Superpowers × OpenSpec × .cursor/plan
+alwaysApply: true
+---
+
+# 统一开发流（强制口径）
+
+任何功能/行为变更按此理解与执行（小修例外见 `openspec-plan-workflow`）：
+
+```text
+Cursor Plan 模式（对齐取舍，结论须落盘）
+    → Superpowers 过程 skill（brainstorm / writing-plans / TDD / debug / verify / 拆子任务…）
+    → OpenSpec（openspec/changes → 归档 openspec/specs）——要什么、Scenario
+    → .cursor/plan/ ——怎么干（引用 change，禁止 docs/superpowers/）
+    → .cursor/agents/* 按写权限实现
+    → verifier + code-reviewer + boundary-reviewer
+    → openspec sync / archive
+```
+
+| 层 | 职责 | 落盘 |
+|---|---|---|
+| Plan 模式 | 协作对齐 | 结论写入 OpenSpec 与/或 `.cursor/plan`，不停留在 IDE 临时态 |
+| Superpowers | 怎么干的过程 | **不**建 `docs/superpowers/`；路径覆盖见 `superpowers-mapping` |
+| OpenSpec | 行为契约 | `openspec/` |
+| `.cursor/plan` | 施工单 | `.cursor/plan/*.md` |
+| 子代理 | 分工落地 | `.cursor/agents/` |
+
+权威与细则：`AGENTS.md`、`project-authority`、`openspec-plan-workflow`、`superpowers-mapping`。

@@ -1,0 +1,50 @@
+---
+description: 行为变更必须 openspec + .cursor/plan 结合落地，并映射 Superpowers 与 Plan 模式
+alwaysApply: true
+---
+
+# OpenSpec、`.cursor/plan`、Superpowers 与 Plan 模式
+
+行为变更、跨模块改造、计费/路由等平台能力时，**契约 + 施工单一起用**，并用 Superpowers 过程 skill 驱动各阶段。不要只写 plan 就开工，也不要只改 openspec 却无施工单。
+
+Skill 触发表与路径覆盖见 `superpowers-mapping`。
+
+## 分工
+
+| 层 | 路径 / 能力 | 职责 |
+|---|---|---|
+| 协作模式 | Cursor **Plan 模式** | 对齐方案与取舍；结论必须落盘，不替代 OpenSpec |
+| 过程 | Superpowers skills | 怎么想、怎么测、怎么验收；不另起规格目录 |
+| 契约 | `openspec/changes/<name>/` → 归档进 `openspec/specs/` | 要什么、Scenario、非目标、与现有规格差异 |
+| 施工 | `.cursor/plan/<主题短名>.md` | 怎么干：文件清单、顺序、测试命令、风险；**引用**对应 change / spec |
+| 人读文档 | `docs/**` | 方案、PRD、手册、ADR；不充当 Scenario 验收源 |
+
+权威仍按 `project-authority`：冲突以 `openspec/specs/`（及进行中的 change delta）为准。plan 不得另起口径。
+
+## 标准流程
+
+1. **澄清**（Plan 模式可选 + `brainstorming` / `openspec-explore`）：澄清意图与方案；草稿可进 `openspec/explorations/`，不写 `docs/superpowers/specs`。
+2. **OpenSpec**（`openspec-propose` 或分步）：有现成 change 则 `openspec-update-change`；否则新建（proposal → specs → design → tasks）。纯 bugfix、无行为变化可跳过本步与 brainstorm。
+3. **Plan**（`writing-plans`）：在 `.cursor/plan/` 写执行单，链到 change 的 `tasks.md` / 关键 Scenario；目录不存在则创建。命名：`<主题短名>.md` 或 `YYYYMMDD-<主题短名>.md`（kebab-case）。
+4. **实现**（切回 Agent 模式）：
+   - 按 OpenSpec tasks → `openspec-apply-change`
+   - 本会话多独立任务 → `subagent-driven-development`，写权限跟 `.cursor/agents/*`
+   - 另开会话执行 → `executing-plans`
+   - 写生产代码前 → `test-driven-development`
+   - 遇失败 / 异常 → `systematic-debugging`，先复现再改
+5. **验收**（`verification-before-completion`）：跑通约定测试 / build，有证据再声称完成；行为以 Scenario 验收。
+6. **收尾**：更新 plan 状态；change 完成后 `openspec-sync-specs` / `openspec-archive-change`；勿把执行 plan 正文塞进 openspec。用户明确要求 commit/PR 时再用 `finishing-a-development-branch`。
+
+## 例外（可省略一层）
+
+- 一两行修复、文案、无对外行为变化：可双省略 OpenSpec/长 plan，或只写极短 plan；仍建议 verification。
+- 已有 delta 仅接线：plan 写接线与测试，并标明所依据的 openspec Scenario。
+- 纯 bugfix：可跳过 brainstorming，从 `systematic-debugging` + TDD 起。
+
+## 禁止
+
+- 用 `.cursor/plan` 或 Plan 模式替代 openspec 定义产品行为
+- 在 openspec 里堆长篇施工步骤（那是 plan 的事）
+- 静默改行为却不更新 openspec
+- 新建 `docs/superpowers/` 作为规格或施工正文
+- 把执行 plan 写到仓库根、用户主目录或其它散落路径（必须 `.cursor/plan/`）

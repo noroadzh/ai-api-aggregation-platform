@@ -1,0 +1,56 @@
+schema: spec-driven
+
+context: |
+  Language: zh
+  All artifacts must be written in zh.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Project: ai-api-aggregation-platform
+  Domain: commercial AI API Gateway with multi-provider aggregation and settlement
+  Delivery: dual-form same codebase (SaaS multi-tenant + private single-tenant)
+  Approach: greenfield Go+React; do not fork OneAPI/NewAPI/LiteLLM (AGPL/runtime reasons)
+  Backend: Go under server/ (cmd, internal, pkg, configs, scripts) — agent golang-senior
+  Frontend: React + TypeScript under web/ (src, public) — agent frontend-react
+  Human docs: docs/01 (external), docs/02 PRD+design (internal), docs/adr
+  Architecture rules R-1..R-8: docs/02-需求与设计/概要设计.md
+
+  Artifact homes (do not invent parallel trees):
+  - Behavior contracts: openspec/changes → openspec/specs
+  - Execution plans: .cursor/plan/*.md (never docs/superpowers/)
+  - Human docs: docs/ (see docs/00-文档清单.md)
+  - Explorations: openspec/explorations/
+  - Go service code: server/
+  - Web UI code: web/
+
+  Workflow (mandatory): Cursor Plan mode (align) → Superpowers process skills
+  → OpenSpec contract (openspec/) → .cursor/plan build steps → agents implement
+  → verify → archive. Never use docs/superpowers/ for specs or plans.
+  See AGENTS.md and .cursor/rules/dev-workflow.mdc, superpowers-mapping.mdc, openspec-plan-workflow.mdc.
+
+  Security: never put provider API keys, customer billing raw data, or .env contents into specs as real secrets; use placeholders.
+
+rules:
+  proposal:
+    - Keep proposals under 500 words when possible
+    - Always include a "Non-goals" / 非目标 section
+    - State which providers or billing surfaces are in/out of scope
+  specs:
+    - Prefer WHEN / THEN scenarios that tests can mirror
+    - One capability directory per coherent behavior area
+  design:
+    - Call out provider adapter boundaries and settlement/billing touchpoints
+    - Note failure modes (timeout, partial upstream failure, idempotency)
+  tasks:
+    - Break tasks into chunks suitable for one focused subagent session
+    - Reference test commands per task when known
+
+operations:
+  apply:
+    guidance:
+      - Prefer test-driven-development before production code
+      - Keep summaries tied to Scenario IDs / task numbers
+      - Do not expand scope beyond the active change without updating OpenSpec first
+  archive:
+    guidance:
+      - Summarize which specs landed in openspec/specs/ before finishing
+      - Remind to update or close the matching .cursor/plan checkbox state
