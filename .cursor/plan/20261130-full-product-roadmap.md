@@ -8,7 +8,7 @@
 |---|---|---|---|
 | P1 | `control-plane-console-mvp` | `/api/admin|tenant` 最小集 + 控制台脱 mock 接线 + 会话登录 | **已完成（待归档）** |
 | P2 | `persistence-postgres-redis` | PG schema/迁移、用量落库、Redis 限流骨架、Compose | **运行时已接线（可选 DSN/addr）；控制面仍内存** |
-| P3 | `billing-pricebook-mvp` | 价目、micro 批价、账单生成、控制台账单真数据 | **占位**：用量按 token×10 micro 估算；价目表/出账引擎未做 |
+| P3 | `billing-pricebook-mvp` | 价目、micro 批价、账单生成、控制台账单真数据 | **已完成**：`price_book` 配置 + chat 批价写 `sell_micro`；`GET /api/admin/price-books`；`POST /api/tenant/invoices/rebuild`；账单页可重建 |
 | P4 | `quota-ratelimit-mvp` | RPM/TPM/余额拒绝、错误码对齐 | **部分**：内存 RPM=120；无 TPM/余额 |
 | P5 | `dual-form-deploy` | `deployment.mode`、租户隔离验收、Compose 手册 | **部分**：`deployment.mode` + `/api/admin/deployment`；无硬隔离验收 |
 | P6 | `ops-observability` | 审计、告警 webhook、对账导出 | 待办 |
