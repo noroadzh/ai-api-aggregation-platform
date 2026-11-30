@@ -25,3 +25,23 @@ func TestBudgetRequestsAndTokens(t *testing.T) {
 		t.Fatal("tok cap")
 	}
 }
+
+func TestBudgetProjectScope(t *testing.T) {
+	b := NewBudget(nil)
+	scope := ScopeID("t1", "proj1")
+	b.SetLimits(scope, 1, 0)
+	if !b.Enabled() {
+		t.Fatal("enabled after SetLimits")
+	}
+	if !b.Allow(scope, 10) {
+		t.Fatal("first allow")
+	}
+	b.Commit(scope, 10)
+	if b.Allow(scope, 1) {
+		t.Fatal("project request cap")
+	}
+	// tenant scope unaffected
+	if !b.Allow("t1", 100) {
+		t.Fatal("tenant unlimited")
+	}
+}

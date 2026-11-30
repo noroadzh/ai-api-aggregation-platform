@@ -49,11 +49,21 @@ export function BillingList() {
   return (
     <PageCard
       title="账单"
-      description="按价目批价后的账期汇总。可点「按本月用量重建」刷新。"
+      description="按价目批价后的账期汇总。可导出按项目成本分摊 CSV。"
       actions={
-        <Button disabled={busy} onClick={() => void rebuild()}>
-          {busy ? '重建中…' : '按本月用量重建'}
-        </Button>
+        <>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              window.open('/api/tenant/exports/cost-by-project.csv', '_blank')
+            }}
+          >
+            按项目导出
+          </Button>
+          <Button disabled={busy} onClick={() => void rebuild()}>
+            {busy ? '重建中…' : '按本月用量重建'}
+          </Button>
+        </>
       }
     >
       {error ? <p className={styles.hint}>{error}</p> : null}

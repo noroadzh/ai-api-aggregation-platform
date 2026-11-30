@@ -61,6 +61,7 @@ func (o channelObs) ChannelFailed(id string) {
 }
 
 func (o channelObs) ChannelOK(id string) {
+	metrics.IncChannelOK(id)
 	if o.rules != nil {
 		o.rules.ChannelOK(id)
 	}
@@ -295,6 +296,17 @@ func main() {
 		}
 		return out, http.StatusOK, nil
 	}
+	srv.AudioFn = func(ctx context.Context, p entity.Principal, r *http.Request) (any, int, error) {
+		ct := r.Header.Get("Content-Type")
+		out, err := oa.Transcribe(ctx, pickOpenAICred(), ct, r.Body)
+		if err != nil {
+			if he, ok := err.(*openaiadapter.HTTPError); ok {
+				return nil, he.StatusCode, err
+			}
+			return nil, http.StatusBadGateway, err
+		}
+		return out, http.StatusOK, nil
+	}
 	srv.SetBalance(bal)
 	srv.SetAudit(audit.NewMemory())
 	srv.SetWallet(wallets)
@@ -311,7 +323,11 @@ func main() {
 		log.Printf("alerts: webhook disabled")
 	}
 	srv.SetAlerter(alerter)
-	srv.Budget = quota.NewBudget(cfg.Tenants)
+	bud := quota.NewBudget(cfg.Tenants)
+	srv.Budget = bud
+	store.SetBudgetHook(func(scopeID string, maxReq, maxTok int64) {
+		bud.SetLimits(scopeID, maxReq, maxTok)
+	})
 	srv.Safety = contentsafety.New(cfg.ContentSafety.Enabled, cfg.ContentSafety.WebhookURL)
 	srv.Risk = risk.NewGuard(alerter)
 	if cfg.ContentSafety.Enabled {

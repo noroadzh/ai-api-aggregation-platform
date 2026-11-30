@@ -55,6 +55,7 @@ type Server struct {
 	}
 	EmbedFn func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error)
 	ImageFn func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error)
+	AudioFn func(ctx context.Context, p entity.Principal, r *http.Request) (any, int, error)
 	rpmDeny   map[string]int
 	rpmDenyMu sync.Mutex
 	Mux       *http.ServeMux
@@ -72,6 +73,7 @@ func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Ser
 	s.Mux.HandleFunc("POST /v1/chat/completions", s.withAuth(s.handleChat))
 	s.Mux.HandleFunc("POST /v1/embeddings", s.withAuth(s.handleEmbeddings))
 	s.Mux.HandleFunc("POST /v1/images/generations", s.withAuth(s.handleImages))
+	s.Mux.HandleFunc("POST /v1/audio/transcriptions", s.withAuth(s.handleAudioTranscriptions))
 	s.mountControl(ctrl)
 	s.mountWallet()
 	s.mountOIDC()
@@ -239,10 +241,12 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	estimate := chat.EstimateTokens(req)
-	if s.Budget != nil && s.Budget.Enabled() && !s.Budget.Allow(p.TenantID, estimate) {
+	budgetScope := quotaScope(p)
+	if s.Budget != nil && s.Budget.Enabled() && !s.Budget.Allow(budgetScope, estimate) {
 		s.alert(entity.AlertEvent{
 			Type: "insufficient_quota", Severity: "warning", Message: "request/token budget exceeded",
 			TenantID: p.TenantID, KeyID: p.KeyID,
+			Meta: map[string]any{"project_id": p.ProjectID, "scope": budgetScope},
 		})
 		writeErr(w, http.StatusPaymentRequired, "insufficient_quota", "request or token budget exceeded")
 		return
@@ -337,7 +341,7 @@ func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
 		actual = estimate
 	}
 	if s.Budget != nil && rec.Status == "success" {
-		s.Budget.Commit(p.TenantID, actual)
+		s.Budget.Commit(quotaScope(p), actual)
 	}
 	if rec.Status == "success" && rec.SellMicro != 0 {
 		if s.Ctrl != nil && s.Ctrl.Users != nil {
@@ -356,12 +360,20 @@ func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
 	}
 }
 
+func quotaScope(p entity.Principal) string {
+	if p.ProjectID != "" {
+		return "project:" + p.ProjectID
+	}
+	return p.TenantID
+}
+
 func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, reqID string, p entity.Principal, req entity.ChatRequest, estimate int) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, http.StatusInternalServerError, "internal_error", "streaming unsupported")
 		return
 	}
+	streamStart := time.Now()
 	stream, err := s.Chat.Stream(r.Context(), p, reqID, req)
 	if err != nil {
 		writeDomainErr(w, err)
@@ -370,9 +382,14 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, reqID 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
+	ttftDone := false
 	for ev := range stream.Events {
 		if ev.Err != nil {
 			return
+		}
+		if !ttftDone && len(ev.Data) > 0 {
+			metrics.ObserveTTFT(time.Since(streamStart).Seconds())
+			ttftDone = true
 		}
 		if ev.Done {
 			s.settleQuota(p, reqID, estimate)

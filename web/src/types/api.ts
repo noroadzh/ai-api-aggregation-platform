@@ -19,7 +19,17 @@ export type ApiKey = {
   id: string
   name: string
   prefix: string
+  project_id?: string
   status: 'active' | 'revoked' | string
+  created_at: string
+}
+
+export type Project = {
+  id: string
+  tenant_id: string
+  name: string
+  max_requests: number
+  max_tokens: number
   created_at: string
 }
 

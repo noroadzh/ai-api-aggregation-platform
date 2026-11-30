@@ -28,9 +28,11 @@ type Memory struct {
 	aliases   []entity.ModelAlias
 	aliasMeta map[string]string
 	keys      []entity.APIKeyView
+	projects  []entity.Project
 	invoices  []entity.Invoice
 	keysAuth  *authn.Store
 	onChange  func()
+	onBudget  func(scopeID string, maxReq, maxTok int64)
 	db        *sql.DB
 	box       *secrets.Box
 }
@@ -88,7 +90,7 @@ func NewMemory(cfg *conf.File, keysAuth *authn.Store, onChange func()) *Memory {
 			tid = DefaultTenantID
 		}
 		m.keys = append(m.keys, entity.APIKeyView{
-			ID: k.ID, TenantID: tid, Name: k.ID, Prefix: prefix, Status: "active",
+			ID: k.ID, TenantID: tid, ProjectID: k.ProjectID, Name: k.ID, Prefix: prefix, Status: "active",
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		})
 	}
@@ -399,10 +401,106 @@ func (m *Memory) ListKeys(tenantID string) []entity.APIKeyView {
 	return out
 }
 
-func (m *Memory) CreateKey(tenantID, name string) (entity.APIKeyView, string, error) {
+func (m *Memory) SetBudgetHook(fn func(scopeID string, maxReq, maxTok int64)) {
+	m.onBudget = fn
+	m.ApplyProjectBudgets()
+}
+
+// ApplyProjectBudgets pushes stored project caps into the budget hook (after PG load).
+func (m *Memory) ApplyProjectBudgets() {
+	if m.onBudget == nil {
+		return
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.projects {
+		if p.MaxRequests > 0 || p.MaxTokens > 0 {
+			m.onBudget("project:"+p.ID, p.MaxRequests, p.MaxTokens)
+		}
+	}
+}
+
+func (m *Memory) ListProjects(tenantID string) []entity.Project {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]entity.Project, 0)
+	for _, p := range m.projects {
+		if p.TenantID == tenantID {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (m *Memory) CreateProject(tenantID, name string, maxReq, maxTok int64) (entity.Project, error) {
+	tid := m.normalizeTenantID(tenantID)
+	if tid == "" {
+		return entity.Project{}, fmt.Errorf("tenant_required")
+	}
+	if name == "" {
+		name = "Project"
+	}
+	tok, err := randomToken()
+	if err != nil {
+		return entity.Project{}, err
+	}
+	p := entity.Project{
+		ID: "proj_" + tok[:8], TenantID: tid, Name: name,
+		MaxRequests: maxReq, MaxTokens: maxTok,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	m.mu.Lock()
+	m.projects = append([]entity.Project{p}, m.projects...)
+	m.mu.Unlock()
+	m.persistProject(p)
+	if m.onBudget != nil && (maxReq > 0 || maxTok > 0) {
+		m.onBudget("project:"+p.ID, maxReq, maxTok)
+	}
+	return p, nil
+}
+
+func (m *Memory) UpdateProject(tenantID, id, name string, maxReq, maxTok int64) (entity.Project, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.projects {
+		if m.projects[i].ID == id && m.projects[i].TenantID == tenantID {
+			if name != "" {
+				m.projects[i].Name = name
+			}
+			m.projects[i].MaxRequests = maxReq
+			m.projects[i].MaxTokens = maxTok
+			p := m.projects[i]
+			m.persistProject(p)
+			if m.onBudget != nil {
+				m.onBudget("project:"+p.ID, maxReq, maxTok)
+			}
+			return p, true
+		}
+	}
+	return entity.Project{}, false
+}
+
+func (m *Memory) HasProject(tenantID, projectID string) bool {
+	if projectID == "" {
+		return true
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.projects {
+		if p.ID == projectID && p.TenantID == tenantID {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Memory) CreateKey(tenantID, name, projectID string) (entity.APIKeyView, string, error) {
 	tid := m.normalizeTenantID(tenantID)
 	if tid == "" {
 		return entity.APIKeyView{}, "", fmt.Errorf("tenant_required")
+	}
+	if projectID != "" && !m.HasProject(tid, projectID) {
+		return entity.APIKeyView{}, "", fmt.Errorf("project_not_found")
 	}
 	plain, err := randomToken()
 	if err != nil {
@@ -415,15 +513,15 @@ func (m *Memory) CreateKey(tenantID, name string) (entity.APIKeyView, string, er
 		prefix = prefix[:7]
 	}
 	view := entity.APIKeyView{
-		ID: id, TenantID: tid, Name: name, Prefix: prefix, Status: "active",
+		ID: id, TenantID: tid, ProjectID: projectID, Name: name, Prefix: prefix, Status: "active",
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	m.mu.Lock()
 	m.keys = append([]entity.APIKeyView{view}, m.keys...)
 	m.mu.Unlock()
 	if m.keysAuth != nil {
-		m.keysAuth.Register(id, tid, plain, prefix)
-		_ = m.keysAuth.PersistKey(id, tid, name, plain, prefix, "active")
+		m.keysAuth.RegisterWithProject(id, tid, projectID, plain, prefix)
+		_ = m.keysAuth.PersistKeyWithProject(id, tid, projectID, name, plain, prefix, "active")
 	}
 	return view, plain, nil
 }

@@ -60,13 +60,17 @@ func HashKey(plain string) string {
 }
 
 func (s *Store) Register(id, tenantID, plain, prefix string) {
-	s.RegisterHash(id, tenantID, HashKey(plain), prefix)
+	s.RegisterWithProject(id, tenantID, "", plain, prefix)
 }
 
-func (s *Store) RegisterHash(id, tenantID, hash, prefix string) {
+func (s *Store) RegisterWithProject(id, tenantID, projectID, plain, prefix string) {
+	s.RegisterHash(id, tenantID, projectID, HashKey(plain), prefix)
+}
+
+func (s *Store) RegisterHash(id, tenantID, projectID, hash, prefix string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.byHash[hash] = entity.Principal{KeyID: id, TenantID: tenantID, Prefix: prefix}
+	s.byHash[hash] = entity.Principal{KeyID: id, TenantID: tenantID, ProjectID: projectID, Prefix: prefix}
 	s.byID[id] = hash
 }
 
@@ -85,6 +89,10 @@ func (s *Store) Revoke(id string) {
 }
 
 func (s *Store) PersistKey(id, tenantID, name, plain, prefix, status string) error {
+	return s.PersistKeyWithProject(id, tenantID, "", name, plain, prefix, status)
+}
+
+func (s *Store) PersistKeyWithProject(id, tenantID, projectID, name, plain, prefix, status string) error {
 	if s.db == nil {
 		return nil
 	}
@@ -94,14 +102,21 @@ func (s *Store) PersistKey(id, tenantID, name, plain, prefix, status string) err
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO api_keys (id, tenant_id, name, key_hash, prefix, status)
-VALUES ($1,$2,$3,$4,$5,$6)
+INSERT INTO api_keys (id, tenant_id, project_id, name, key_hash, prefix, status)
+VALUES ($1,$2,$3,$4,$5,$6,$7)
 ON CONFLICT (id) DO UPDATE SET
-  tenant_id=EXCLUDED.tenant_id, name=EXCLUDED.name, key_hash=EXCLUDED.key_hash,
-  prefix=EXCLUDED.prefix, status=EXCLUDED.status`,
-		id, tenantID, name, HashKey(plain), prefix, status,
+  tenant_id=EXCLUDED.tenant_id, project_id=EXCLUDED.project_id, name=EXCLUDED.name,
+  key_hash=EXCLUDED.key_hash, prefix=EXCLUDED.prefix, status=EXCLUDED.status`,
+		id, tenantID, nullIfEmpty(projectID), name, HashKey(plain), prefix, status,
 	)
 	return err
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 // AttachDB loads active api_keys into the authenticator (P10).
@@ -115,17 +130,17 @@ func (s *Store) AttachDB(db *sql.DB) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	rows, err := db.QueryContext(ctx, `
-SELECT id, tenant_id, key_hash, prefix FROM api_keys WHERE status='active'`)
+SELECT id, tenant_id, COALESCE(project_id,''), key_hash, prefix FROM api_keys WHERE status='active'`)
 	if err != nil {
 		return fmt.Errorf("load api_keys: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, tenantID, hash, prefix string
-		if err := rows.Scan(&id, &tenantID, &hash, &prefix); err != nil {
+		var id, tenantID, projectID, hash, prefix string
+		if err := rows.Scan(&id, &tenantID, &projectID, &hash, &prefix); err != nil {
 			return err
 		}
-		s.RegisterHash(id, tenantID, hash, prefix)
+		s.RegisterHash(id, tenantID, projectID, hash, prefix)
 	}
 	return rows.Err()
 }

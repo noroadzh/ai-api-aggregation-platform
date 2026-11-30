@@ -262,6 +262,59 @@ func TestTenantKeyIsolation(t *testing.T) {
 	}
 }
 
+func TestTenantProjectAndKeyBinding(t *testing.T) {
+	ts := buildWithControl(t)
+	defer ts.Close()
+	tok := loginToken(t, ts, "/api/tenant/login", "tenant", "tenant-demo")
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/tenant/projects", bytes.NewBufferString(`{"name":"Dept A","max_requests":10,"max_tokens":1000}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 201 {
+		t.Fatalf("create project %d", res.StatusCode)
+	}
+	var proj map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&proj)
+	pid, _ := proj["id"].(string)
+	if pid == "" {
+		t.Fatalf("proj=%v", proj)
+	}
+
+	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/tenant/keys", bytes.NewBufferString(`{"name":"bound","project_id":"`+pid+`"}`))
+	req2.Header.Set("Authorization", "Bearer "+tok)
+	req2.Header.Set("Content-Type", "application/json")
+	res2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != 201 {
+		t.Fatalf("create key %d", res2.StatusCode)
+	}
+	var body map[string]any
+	_ = json.NewDecoder(res2.Body).Decode(&body)
+	key, _ := body["key"].(map[string]any)
+	if key["project_id"] != pid {
+		t.Fatalf("key=%v", body)
+	}
+
+	req3, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/tenant/exports/cost-by-project.csv", nil)
+	req3.Header.Set("Authorization", "Bearer "+tok)
+	res3, err := http.DefaultClient.Do(req3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res3.Body.Close()
+	if res3.StatusCode != 200 {
+		t.Fatalf("export %d", res3.StatusCode)
+	}
+}
+
 func TestAdminDeploymentMode(t *testing.T) {
 	ts := buildWithControlCfg(t, &conf.File{
 		Deployment:   conf.Deployment{Mode: "saas"},

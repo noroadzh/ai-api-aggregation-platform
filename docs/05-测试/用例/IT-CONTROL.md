@@ -23,3 +23,11 @@
 | 优先级 | P1 |
 | 自动化 | `TestITMetrics` |
 | 期望 | GET /metrics 返回 200 且含 aigw_ 前缀指标名 |
+
+### IT-CONTROL-04 项目创建与 Key 绑定
+
+| 项 | 内容 |
+|---|---|
+| 优先级 | P1 |
+| 自动化 | `control_test.go` → `TestTenantProjectAndKeyBinding` |
+| 期望 | 创建项目 → Key 绑定 project_id → 成本分摊 CSV 可导出 |

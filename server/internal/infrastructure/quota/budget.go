@@ -6,14 +6,14 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 )
 
-// Budget enforces optional per-tenant request and token caps (B-03).
+// Budget enforces optional per-tenant / per-project request and token caps (B-03, F-04/X-03).
 type Budget struct {
 	mu   sync.Mutex
 	byID map[string]*tenantBudget
 }
 
 type tenantBudget struct {
-	maxReq, maxTok int64
+	maxReq, maxTok   int64
 	usedReq, usedTok int64
 }
 
@@ -31,18 +31,44 @@ func NewBudget(tenants []conf.Tenant) *Budget {
 	return b
 }
 
+// ScopeID returns the budget key for a principal (project overrides tenant).
+func ScopeID(tenantID, projectID string) string {
+	if projectID != "" {
+		return "project:" + projectID
+	}
+	return tenantID
+}
+
 func (b *Budget) Enabled() bool {
 	return b != nil && len(b.byID) > 0
 }
 
+// SetLimits configures or updates caps for a scope (tenant id or project:ID).
+func (b *Budget) SetLimits(scopeID string, maxReq, maxTok int64) {
+	if b == nil || scopeID == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if maxReq <= 0 && maxTok <= 0 {
+		delete(b.byID, scopeID)
+		return
+	}
+	if t, ok := b.byID[scopeID]; ok {
+		t.maxReq, t.maxTok = maxReq, maxTok
+		return
+	}
+	b.byID[scopeID] = &tenantBudget{maxReq: maxReq, maxTok: maxTok}
+}
+
 // Allow checks whether one more request with estimated tokens is within budget.
-func (b *Budget) Allow(tenantID string, estimateTokens int) bool {
+func (b *Budget) Allow(scopeID string, estimateTokens int) bool {
 	if b == nil {
 		return true
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t, ok := b.byID[tenantID]
+	t, ok := b.byID[scopeID]
 	if !ok {
 		return true
 	}
@@ -56,13 +82,13 @@ func (b *Budget) Allow(tenantID string, estimateTokens int) bool {
 }
 
 // Commit records a completed request. actualTokens should be prompt+completion (or estimate).
-func (b *Budget) Commit(tenantID string, actualTokens int) {
+func (b *Budget) Commit(scopeID string, actualTokens int) {
 	if b == nil {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t, ok := b.byID[tenantID]
+	t, ok := b.byID[scopeID]
 	if !ok {
 		return
 	}
@@ -72,13 +98,13 @@ func (b *Budget) Commit(tenantID string, actualTokens int) {
 	}
 }
 
-func (b *Budget) Snapshot(tenantID string) (usedReq, maxReq, usedTok, maxTok int64, ok bool) {
+func (b *Budget) Snapshot(scopeID string) (usedReq, maxReq, usedTok, maxTok int64, ok bool) {
 	if b == nil {
 		return 0, 0, 0, 0, false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t, found := b.byID[tenantID]
+	t, found := b.byID[scopeID]
 	if !found {
 		return 0, 0, 0, 0, false
 	}

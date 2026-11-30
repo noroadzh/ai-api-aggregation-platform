@@ -10,6 +10,7 @@ type NavItem = { to: string; label: string; end?: boolean; roles: Role[] }
 const nav: NavItem[] = [
   { to: '/', label: '控制台', end: true, roles: ['admin', 'user'] },
   { to: '/api-keys', label: '令牌', roles: ['user'] },
+  { to: '/projects', label: '项目', roles: ['user'] },
   { to: '/usage', label: '用量', roles: ['admin', 'user'] },
   { to: '/billing', label: '账单', roles: ['user'] },
   { to: '/channels', label: '渠道', roles: ['admin'] },

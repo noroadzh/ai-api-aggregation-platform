@@ -31,6 +31,9 @@ func (s *Server) mountControl(ctrl *control.Service) {
 	s.Mux.HandleFunc("GET /api/tenant/keys", s.withSession(entity.RoleUser, s.handleListKeys))
 	s.Mux.HandleFunc("POST /api/tenant/keys", s.withSession(entity.RoleUser, s.handleCreateKey))
 	s.Mux.HandleFunc("POST /api/tenant/keys/{id}/revoke", s.withSession(entity.RoleUser, s.handleRevokeKey))
+	s.Mux.HandleFunc("GET /api/tenant/projects", s.withSession(entity.RoleUser, s.handleListProjects))
+	s.Mux.HandleFunc("POST /api/tenant/projects", s.withSession(entity.RoleUser, s.handleCreateProject))
+	s.Mux.HandleFunc("PATCH /api/tenant/projects/{id}", s.withSession(entity.RoleUser, s.handleUpdateProject))
 	s.Mux.HandleFunc("GET /api/tenant/usage", s.withSession(entity.RoleUser, s.handleTenantUsage))
 	s.Mux.HandleFunc("GET /api/admin/usage", s.withRoles(staffRead, s.handleAdminUsage))
 	s.Mux.HandleFunc("GET /api/tenant/invoices", s.withSession(entity.RoleUser, s.handleInvoices))
@@ -41,7 +44,9 @@ func (s *Server) mountControl(ctrl *control.Service) {
 	s.Mux.HandleFunc("GET /api/admin/audit-logs", s.withRoles(staffRead, s.handleAuditLogs))
 	s.Mux.HandleFunc("GET /api/admin/exports/usage.csv", s.withRoles(staffRead, s.handleAdminUsageExport))
 	s.Mux.HandleFunc("GET /api/admin/exports/settlement.csv", s.withRoles(staffRead, s.handleSettlementExport))
+	s.Mux.HandleFunc("GET /api/admin/exports/cost-by-project.csv", s.withRoles(staffRead, s.handleCostByProjectExport))
 	s.Mux.HandleFunc("GET /api/tenant/exports/usage.csv", s.withSession(entity.RoleUser, s.handleTenantUsageExport))
+	s.Mux.HandleFunc("GET /api/tenant/exports/cost-by-project.csv", s.withSession(entity.RoleUser, s.handleTenantCostByProjectExport))
 }
 
 const sessionCtxKey ctxKey = 2
@@ -278,19 +283,68 @@ func (s *Server) handleListKeys(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListKeys(sess.TenantID))
 }
 
+func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListProjects(sess.TenantID))
+}
+
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	var body struct {
+		Name        string `json:"name"`
+		MaxRequests int64  `json:"max_requests"`
+		MaxTokens   int64  `json:"max_tokens"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	p, err := s.Ctrl.Store.CreateProject(sess.TenantID, body.Name, body.MaxRequests, body.MaxTokens)
+	if err != nil {
+		if err.Error() == "tenant_required" {
+			writeErr(w, http.StatusBadRequest, "tenant_required", "tenant_id required in saas mode")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	s.audit(sess.Username, "project.create", p.ID, p.Name)
+	writeJSON(w, http.StatusCreated, p)
+}
+
+func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	id := r.PathValue("id")
+	var body struct {
+		Name        string `json:"name"`
+		MaxRequests int64  `json:"max_requests"`
+		MaxTokens   int64  `json:"max_tokens"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	p, ok := s.Ctrl.Store.UpdateProject(sess.TenantID, id, body.Name, body.MaxRequests, body.MaxTokens)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
+	s.audit(sess.Username, "project.update", p.ID, p.Name)
+	writeJSON(w, http.StatusOK, p)
+}
+
 func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
 	var body struct {
-		Name string `json:"name"`
+		Name      string `json:"name"`
+		ProjectID string `json:"project_id"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if body.Name == "" {
 		body.Name = "API Key"
 	}
-	view, plain, err := s.Ctrl.Store.CreateKey(sess.TenantID, body.Name)
+	view, plain, err := s.Ctrl.Store.CreateKey(sess.TenantID, body.Name, body.ProjectID)
 	if err != nil {
 		if err.Error() == "tenant_required" {
 			writeErr(w, http.StatusBadRequest, "tenant_required", "tenant_id required in saas mode")
+			return
+		}
+		if err.Error() == "project_not_found" {
+			writeErr(w, http.StatusBadRequest, "project_not_found", "project not found for tenant")
 			return
 		}
 		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())

@@ -141,6 +141,10 @@ func (s *Service) RebuildInvoice(tenantID, period string) entity.Invoice {
 		if r.Status != "success" {
 			continue
 		}
+		// B-06: only include usage belonging to the billing period (by CreatedAt prefix).
+		if r.CreatedAt != "" && len(r.CreatedAt) >= 7 && r.CreatedAt[:7] != period {
+			continue
+		}
 		total += r.SellMicro
 		if r.Currency != "" {
 			currency = r.Currency

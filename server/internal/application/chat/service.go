@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"time"
@@ -83,6 +84,14 @@ func (s *Service) credential(ch entity.Channel) entity.ProviderCredential {
 	return entity.ProviderCredential{BaseURL: ch.BaseURL, APIKey: ch.CredentialKey(n)}
 }
 
+func (s *Service) baseRec(p entity.Principal, requestID, model, channelID, status string) entity.UsageRecord {
+	return entity.UsageRecord{
+		RequestID: requestID, TenantID: p.TenantID, ProjectID: p.ProjectID, KeyID: p.KeyID,
+		ModelAlias: model, ChannelID: channelID, Status: status, UsageSource: "missing",
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+}
+
 func (s *Service) Complete(ctx context.Context, p entity.Principal, requestID string, req entity.ChatRequest) (*Result, error) {
 	order, err := s.Router.OrderForAttempt(req.Model)
 	if err != nil {
@@ -111,10 +120,7 @@ func (s *Service) Complete(ctx context.Context, p entity.Principal, requestID st
 		if s.Observer != nil {
 			s.Observer.ChannelOK(ch.ID)
 		}
-		rec := entity.UsageRecord{
-			RequestID: requestID, TenantID: p.TenantID, KeyID: p.KeyID,
-			ModelAlias: req.Model, ChannelID: ch.ID, Status: "success", UsageSource: "missing",
-		}
+		rec := s.baseRec(p, requestID, req.Model, ch.ID, "success")
 		if res.Usage != nil {
 			rec.PromptTokens = res.Usage.PromptTokens
 			rec.CompletionTokens = res.Usage.CompletionTokens
@@ -129,10 +135,7 @@ func (s *Service) Complete(ctx context.Context, p entity.Principal, requestID st
 	if len(order) > 0 {
 		chID = order[len(order)-1].ID
 	}
-	rec := entity.UsageRecord{
-		RequestID: requestID, TenantID: p.TenantID, KeyID: p.KeyID,
-		ModelAlias: req.Model, ChannelID: chID, Status: "error", UsageSource: "missing",
-	}
+	rec := s.baseRec(p, requestID, req.Model, chID, "error")
 	s.price(&rec)
 	s.Meter.Emit(rec)
 	if lastErr == nil {
@@ -146,6 +149,7 @@ func (s *Service) Stream(ctx context.Context, p entity.Principal, requestID stri
 	if err != nil {
 		return nil, err
 	}
+	estimate := EstimateTokens(req)
 	var lastErr error
 	for _, ch := range order {
 		prov, err := s.Providers.Get(ch.Provider)
@@ -156,6 +160,9 @@ func (s *Service) Stream(ctx context.Context, p entity.Principal, requestID stri
 		events, err := prov.ChatStream(ctx, s.credential(ch), &req)
 		if err != nil {
 			lastErr = err
+			if s.Observer != nil {
+				s.Observer.ChannelFailed(ch.ID)
+			}
 			if errors.Is(err, errs.ErrStreamUnsupported) {
 				continue
 			}
@@ -164,14 +171,34 @@ func (s *Service) Stream(ctx context.Context, p entity.Principal, requestID stri
 			}
 			continue
 		}
+		if s.Observer != nil {
+			s.Observer.ChannelOK(ch.ID)
+		}
 		out := make(chan entity.StreamEvent)
 		go func(chID string, in <-chan entity.StreamEvent) {
 			defer close(out)
+			var usage *entity.Usage
 			for ev := range in {
+				if len(ev.Data) > 0 {
+					if u := parseStreamUsage(ev.Data); u != nil {
+						usage = u
+					}
+				}
 				if ev.Done {
-					rec := entity.UsageRecord{
-						RequestID: requestID, TenantID: p.TenantID, KeyID: p.KeyID,
-						ModelAlias: req.Model, ChannelID: chID, Status: "success", UsageSource: "missing",
+					rec := s.baseRec(p, requestID, req.Model, chID, "success")
+					if usage != nil {
+						rec.PromptTokens = usage.PromptTokens
+						rec.CompletionTokens = usage.CompletionTokens
+						rec.UsageSource = "upstream"
+					} else {
+						// B-07: no upstream usage → auditable estimate
+						promptEst := estimate - defaultCompletionEstimate
+						if promptEst < 1 {
+							promptEst = 1
+						}
+						rec.PromptTokens = promptEst
+						rec.CompletionTokens = defaultCompletionEstimate
+						rec.UsageSource = "estimate"
 					}
 					s.price(&rec)
 					s.Meter.Emit(rec)
@@ -185,4 +212,23 @@ func (s *Service) Stream(ctx context.Context, p entity.Principal, requestID stri
 		lastErr = errs.ErrUpstream
 	}
 	return nil, lastErr
+}
+
+// parseStreamUsage extracts OpenAI-style usage from an SSE JSON chunk (B-07).
+func parseStreamUsage(data []byte) *entity.Usage {
+	var chunk struct {
+		Usage *struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &chunk); err != nil || chunk.Usage == nil {
+		return nil
+	}
+	return &entity.Usage{
+		PromptTokens:     chunk.Usage.PromptTokens,
+		CompletionTokens: chunk.Usage.CompletionTokens,
+		TotalTokens:      chunk.Usage.TotalTokens,
+	}
 }

@@ -3,6 +3,7 @@ package entity
 type UsageRecord struct {
 	RequestID        string
 	TenantID         string
+	ProjectID        string
 	KeyID            string
 	ModelAlias       string
 	ChannelID        string
@@ -14,4 +15,5 @@ type UsageRecord struct {
 	CostMicro        int64
 	Currency         string
 	FxRateID         string // set when sell currency converted via platform FX table
+	CreatedAt        string // RFC3339; used for billing period filter (B-06)
 }

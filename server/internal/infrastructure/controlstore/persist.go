@@ -25,6 +25,9 @@ func (m *Memory) AttachPersistence(db *sql.DB, box *secrets.Box) error {
 	if err := m.loadInvoices(ctx); err != nil {
 		return err
 	}
+	if err := m.loadProjects(ctx); err != nil {
+		return err
+	}
 	if err := m.loadKeyViews(ctx); err != nil {
 		return err
 	}
@@ -90,9 +93,62 @@ SELECT id, tenant_id, period, currency, total_micro, status FROM invoices ORDER 
 	return nil
 }
 
+func (m *Memory) persistProject(p entity.Project) {
+	if m.db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = m.db.ExecContext(ctx, `
+INSERT INTO projects (id, tenant_id, name, max_requests, max_tokens)
+VALUES ($1,$2,$3,$4,$5)
+ON CONFLICT (id) DO UPDATE SET
+  name=EXCLUDED.name, max_requests=EXCLUDED.max_requests, max_tokens=EXCLUDED.max_tokens`,
+		p.ID, p.TenantID, p.Name, p.MaxRequests, p.MaxTokens,
+	)
+}
+
+func (m *Memory) loadProjects(ctx context.Context) error {
+	rows, err := m.db.QueryContext(ctx, `
+SELECT id, tenant_id, name, max_requests, max_tokens, created_at FROM projects ORDER BY created_at DESC`)
+	if err != nil {
+		// Column/table may be missing before migration 006 — ignore.
+		return nil
+	}
+	defer rows.Close()
+	var loaded []entity.Project
+	for rows.Next() {
+		var (
+			p       entity.Project
+			created time.Time
+		)
+		if err := rows.Scan(&p.ID, &p.TenantID, &p.Name, &p.MaxRequests, &p.MaxTokens, &created); err != nil {
+			return err
+		}
+		p.CreatedAt = created.UTC().Format(time.RFC3339)
+		loaded = append(loaded, p)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(loaded) > 0 {
+		m.mu.Lock()
+		m.projects = loaded
+		m.mu.Unlock()
+		if m.onBudget != nil {
+			for _, p := range loaded {
+				if p.MaxRequests > 0 || p.MaxTokens > 0 {
+					m.onBudget("project:"+p.ID, p.MaxRequests, p.MaxTokens)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (m *Memory) loadKeyViews(ctx context.Context) error {
 	rows, err := m.db.QueryContext(ctx, `
-SELECT id, tenant_id, name, prefix, status, created_at FROM api_keys ORDER BY created_at DESC`)
+SELECT id, tenant_id, COALESCE(project_id,''), name, prefix, status, created_at FROM api_keys ORDER BY created_at DESC`)
 	if err != nil {
 		return err
 	}
@@ -103,7 +159,7 @@ SELECT id, tenant_id, name, prefix, status, created_at FROM api_keys ORDER BY cr
 			k       entity.APIKeyView
 			created time.Time
 		)
-		if err := rows.Scan(&k.ID, &k.TenantID, &k.Name, &k.Prefix, &k.Status, &created); err != nil {
+		if err := rows.Scan(&k.ID, &k.TenantID, &k.ProjectID, &k.Name, &k.Prefix, &k.Status, &created); err != nil {
 			return err
 		}
 		k.CreatedAt = created.UTC().Format(time.RFC3339)

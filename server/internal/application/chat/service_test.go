@@ -31,6 +31,27 @@ func (s stubProv) ChatStream(context.Context, entity.ProviderCredential, *entity
 	return nil, errors.New("no stream")
 }
 
+type streamProv struct {
+	payload string // empty = no usage in chunks
+}
+
+func (s streamProv) Type() string { return "openai" }
+func (s streamProv) Chat(context.Context, entity.ProviderCredential, *entity.ChatRequest) (*entity.ChatResponse, error) {
+	return nil, errors.New("no chat")
+}
+func (s streamProv) ChatStream(context.Context, entity.ProviderCredential, *entity.ChatRequest) (<-chan entity.StreamEvent, error) {
+	ch := make(chan entity.StreamEvent, 3)
+	go func() {
+		defer close(ch)
+		ch <- entity.StreamEvent{Data: []byte(`{"choices":[{"delta":{"content":"hi"}}]}`)}
+		if s.payload != "" {
+			ch <- entity.StreamEvent{Data: []byte(s.payload)}
+		}
+		ch <- entity.StreamEvent{Done: true}
+	}()
+	return ch, nil
+}
+
 type obs struct{ fails, oks int }
 
 func (o *obs) ChannelFailed(string) { o.fails++ }
@@ -112,5 +133,55 @@ func TestCompleteFailureNotifiesObserver(t *testing.T) {
 	}
 	if o.fails == 0 {
 		t.Fatal("observer not called")
+	}
+}
+
+// UT-CHAT-03 B-07 stream estimate when upstream omits usage
+func TestStreamMetersEstimateWhenNoUsage(t *testing.T) {
+	router := routing.New(
+		[]entity.ModelAlias{{Alias: "m", Channels: []string{"c1"}}},
+		[]entity.Channel{{ID: "c1", Provider: "openai", BaseURL: "http://x", APIKey: "k", Weight: 1, Priority: 1, Enabled: true}},
+		nil,
+	)
+	meter := metering.NewMemory()
+	svc := chat.New(router, provider.NewRegistry(streamProv{}), meter, entity.PriceBook{})
+	out, err := svc.Stream(context.Background(), entity.Principal{KeyID: "k1", TenantID: "t1", ProjectID: "p1"}, "req-stream", entity.ChatRequest{
+		Model: "m", Messages: []entity.Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range out.Events {
+	}
+	rec, ok := meter.Get("req-stream")
+	if !ok || rec.UsageSource != "estimate" || rec.ProjectID != "p1" {
+		t.Fatalf("%v %+v", ok, rec)
+	}
+	if rec.PromptTokens+rec.CompletionTokens < 1 {
+		t.Fatalf("tokens %+v", rec)
+	}
+}
+
+func TestStreamMetersUpstreamUsage(t *testing.T) {
+	router := routing.New(
+		[]entity.ModelAlias{{Alias: "m", Channels: []string{"c1"}}},
+		[]entity.Channel{{ID: "c1", Provider: "openai", BaseURL: "http://x", APIKey: "k", Weight: 1, Priority: 1, Enabled: true}},
+		nil,
+	)
+	meter := metering.NewMemory()
+	svc := chat.New(router, provider.NewRegistry(streamProv{
+		payload: `{"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}}`,
+	}), meter, entity.PriceBook{})
+	out, err := svc.Stream(context.Background(), entity.Principal{KeyID: "k1", TenantID: "t1"}, "req-up", entity.ChatRequest{
+		Model: "m", Messages: []entity.Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range out.Events {
+	}
+	rec, ok := meter.Get("req-up")
+	if !ok || rec.UsageSource != "upstream" || rec.PromptTokens != 3 || rec.CompletionTokens != 5 {
+		t.Fatalf("%v %+v", ok, rec)
 	}
 }

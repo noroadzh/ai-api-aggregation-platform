@@ -48,10 +48,21 @@ type ModelAliasView struct {
 type APIKeyView struct {
 	ID        string `json:"id"`
 	TenantID  string `json:"tenant_id"`
+	ProjectID string `json:"project_id,omitempty"`
 	Name      string `json:"name"`
 	Prefix    string `json:"prefix"`
 	Status    string `json:"status"`
 	CreatedAt string `json:"created_at"`
+}
+
+// Project is a tenant-scoped cost/quota unit (F-04 / X-03).
+type Project struct {
+	ID          string `json:"id"`
+	TenantID    string `json:"tenant_id"`
+	Name        string `json:"name"`
+	MaxRequests int64  `json:"max_requests"`
+	MaxTokens   int64  `json:"max_tokens"`
+	CreatedAt   string `json:"created_at"`
 }
 
 type Invoice struct {
