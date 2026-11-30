@@ -1,11 +1,20 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import { PageCard } from '../../components/ui/PageCard'
+import { Badge } from '../../components/ui/Badge'
+import { useAuth } from '../auth/AuthContext'
+import { mockChannels, mockKeys, mockUsageSummary } from '../../mocks/data'
 import styles from './OverviewPanel.module.css'
 
+function formatMicro(amountMicro: number, currency: string): string {
+  return `${currency} ${(amountMicro / 1_000_000).toFixed(2)}`
+}
+
 export function OverviewPanel() {
-  const [status, setStatus] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { session } = useAuth()
+  const role = session!.role
+  const [health, setHealth] = useState<string | null>(null)
+  const [healthError, setHealthError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -13,13 +22,14 @@ export function OverviewPanel() {
       .healthz()
       .then((text) => {
         if (!cancelled) {
-          setStatus(text.trim() || 'ok')
-          setError(null)
+          setHealth(text.trim() || 'ok')
+          setHealthError(null)
         }
       })
       .catch((err: Error) => {
         if (!cancelled) {
-          setError(err.message)
+          setHealthError(err.message)
+          setHealth(null)
         }
       })
     return () => {
@@ -27,21 +37,54 @@ export function OverviewPanel() {
     }
   }, [])
 
+  const enabledChannels = mockChannels.filter((c) => c.enabled).length
+  const activeKeys = mockKeys.filter((k) => k.status === 'active').length
+
   return (
-    <PageCard title="总览" description="控制台入口：检查网关健康状态与后续管理模块入口。">
+    <PageCard
+      title="总览"
+      description={
+        role === 'operator'
+          ? '运营视角：网关健康与渠道可用性（部分指标为 mock）。'
+          : '租户视角：用量与凭证概况（部分指标为 mock）。'
+      }
+    >
       <div className={styles.grid}>
         <div className={styles.metric}>
           <span>网关健康</span>
-          <strong>{error ? '不可用' : (status ?? '检查中…')}</strong>
-          {error ? <p className={styles.error}>{error}</p> : null}
+          <strong>{healthError ? '不可用' : (health ?? '检查中…')}</strong>
+          {healthError ? (
+            <p className={styles.hint}>
+              未连上 Gateway（{healthError}）。可本地启动 `server` 后刷新。
+            </p>
+          ) : (
+            <Badge tone="success">/healthz</Badge>
+          )}
+        </div>
+        {role === 'operator' ? (
+          <div className={styles.metric}>
+            <span>启用渠道</span>
+            <strong>
+              {enabledChannels} / {mockChannels.length}
+            </strong>
+            <Badge tone="accent">mock</Badge>
+          </div>
+        ) : (
+          <div className={styles.metric}>
+            <span>有效 API Key</span>
+            <strong>{activeKeys}</strong>
+            <Badge tone="accent">mock</Badge>
+          </div>
+        )}
+        <div className={styles.metric}>
+          <span>本月请求</span>
+          <strong>{mockUsageSummary.request_count.toLocaleString()}</strong>
+          <Badge tone="accent">mock</Badge>
         </div>
         <div className={styles.metric}>
-          <span>部署形态</span>
-          <strong>SaaS / 私有化双形态</strong>
-        </div>
-        <div className={styles.metric}>
-          <span>MVP 上游</span>
-          <strong>OpenAI · Anthropic</strong>
+          <span>{role === 'tenant' ? '本月预估费用' : '计量金额（演示）'}</span>
+          <strong>{formatMicro(mockUsageSummary.amount_micro, mockUsageSummary.currency)}</strong>
+          <Badge tone="accent">mock</Badge>
         </div>
       </div>
     </PageCard>

@@ -17,7 +17,7 @@
 | 售前 / 需求 / 概设详设 / ADR | 已落地 | 见 [`docs/00-文档清单.md`](./docs/00-文档清单.md) |
 | M1 数据面 Gateway MVP | 已落地并归档 | 主规格 [`openspec/specs/`](./openspec/specs/)；归档 [`openspec/changes/archive/2026-11-30-gateway-mvp-foundation/`](./openspec/changes/archive/2026-11-30-gateway-mvp-foundation/) |
 | 企业分层（Go） | 已落地 | [ADR 0002](./docs/adr/0002-enterprise-go-layers.md) |
-| 控制台脚手架（组件化） | 已落地 | [ADR 0003](./docs/adr/0003-web-component-architecture.md)；管理 API 尚未接线 |
+| 控制台 M2 页面（mock） | 已定形 | 双角色导航 + mock 数据；设计见 [`前端控制台-M2页面设计.md`](./docs/02-需求与设计/前端控制台-M2页面设计.md)；管理 API 尚未接线 |
 | M2 控制台 / 持久化 / 完整出账 | 未做 | 控制面、PG/Redis、价目账单等 |
 
 **数据面已具备：** OpenAI 兼容 Chat（含最小流式）、`/v1/models`、`/healthz`、API Key 鉴权、渠道路由与 failover、OpenAI/Anthropic 适配（单测 stub）、请求级用量内存记录。

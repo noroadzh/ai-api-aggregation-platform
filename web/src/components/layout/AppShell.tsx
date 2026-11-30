@@ -1,14 +1,32 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Button } from '../ui/Button'
+import { useAuth } from '../../features/auth/AuthContext'
+import type { Role } from '../../features/auth/types'
+import { ROLE_LABEL } from '../../features/auth/types'
 import styles from './AppShell.module.css'
 
-const nav = [
-  { to: '/', label: '总览', end: true },
-  { to: '/channels', label: '渠道' },
-  { to: '/api-keys', label: 'API Keys' },
-  { to: '/usage', label: '用量' },
+type NavItem = { to: string; label: string; end?: boolean; roles: Role[] }
+
+const nav: NavItem[] = [
+  { to: '/', label: '总览', end: true, roles: ['operator', 'tenant'] },
+  { to: '/channels', label: '渠道', roles: ['operator'] },
+  { to: '/models', label: '模型别名', roles: ['operator'] },
+  { to: '/api-keys', label: 'API Keys', roles: ['tenant'] },
+  { to: '/usage', label: '用量', roles: ['operator', 'tenant'] },
+  { to: '/billing', label: '账单', roles: ['tenant'] },
 ]
 
 export function AppShell() {
+  const { session, logout } = useAuth()
+  const navigate = useNavigate()
+  const role = session!.role
+  const items = nav.filter((item) => item.roles.includes(role))
+
+  function onLogout() {
+    logout()
+    navigate('/login', { replace: true })
+  }
+
   return (
     <div className={styles.shell}>
       <aside className={styles.sidebar}>
@@ -16,11 +34,11 @@ export function AppShell() {
           <span className={styles.brandMark}>AI</span>
           <div>
             <strong>聚合平台</strong>
-            <p>控制台</p>
+            <p>{ROLE_LABEL[role]}</p>
           </div>
         </div>
         <nav className={styles.nav}>
-          {nav.map((item) => (
+          {items.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -31,6 +49,12 @@ export function AppShell() {
             </NavLink>
           ))}
         </nav>
+        <div className={styles.footer}>
+          <span className={styles.user}>{session!.displayName}</span>
+          <Button variant="ghost" onClick={onLogout}>
+            退出
+          </Button>
+        </div>
       </aside>
       <main className={styles.main}>
         <Outlet />
