@@ -3,6 +3,8 @@ package chat
 import (
 	"context"
 	"errors"
+	"sync/atomic"
+	"time"
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/errs"
@@ -31,11 +33,14 @@ type ChannelObserver interface {
 }
 
 type Service struct {
-	Router    port.ChannelRouter
-	Providers port.ProviderRegistry
-	Meter     port.UsageMeter
-	Prices    entity.PriceBook
-	Observer  ChannelObserver
+	Router         port.ChannelRouter
+	Providers      port.ProviderRegistry
+	Meter          port.UsageMeter
+	Prices         entity.PriceBook
+	FXRates        []entity.FXRate
+	TenantCurrency func(tenantID string) string // billing currency; default USD
+	Observer       ChannelObserver
+	keyRR          atomic.Uint64
 }
 
 func New(router port.ChannelRouter, providers port.ProviderRegistry, meter port.UsageMeter, prices entity.PriceBook) *Service {
@@ -44,15 +49,37 @@ func New(router port.ChannelRouter, providers port.ProviderRegistry, meter port.
 
 func (s *Service) SetObserver(o ChannelObserver) { s.Observer = o }
 
+func (s *Service) SetFX(rates []entity.FXRate) { s.FXRates = rates }
+
+func (s *Service) SetTenantCurrency(fn func(string) string) { s.TenantCurrency = fn }
+
 func (s *Service) price(rec *entity.UsageRecord) {
 	if item, ok := policy.FindPrice(s.Prices, rec.ModelAlias); ok {
 		rec.Currency = item.Currency
 		if rec.Status == "success" {
 			rec.SellMicro = policy.SellMicro(rec.PromptTokens, rec.CompletionTokens, item)
 		}
+		billing := "USD"
+		if s.TenantCurrency != nil {
+			if c := s.TenantCurrency(rec.TenantID); c != "" {
+				billing = c
+			}
+		}
+		if rec.Status == "success" && rec.SellMicro != 0 && billing != "" && billing != item.Currency {
+			if conv, fxID, ok := policy.ConvertMicro(rec.SellMicro, item.Currency, billing, s.FXRates, time.Now().UTC()); ok {
+				rec.SellMicro = conv
+				rec.Currency = billing
+				rec.FxRateID = fxID
+			}
+		}
 	} else if rec.Currency == "" {
 		rec.Currency = "USD"
 	}
+}
+
+func (s *Service) credential(ch entity.Channel) entity.ProviderCredential {
+	n := int(s.keyRR.Add(1) - 1)
+	return entity.ProviderCredential{BaseURL: ch.BaseURL, APIKey: ch.CredentialKey(n)}
 }
 
 func (s *Service) Complete(ctx context.Context, p entity.Principal, requestID string, req entity.ChatRequest) (*Result, error) {
@@ -69,7 +96,7 @@ func (s *Service) Complete(ctx context.Context, p entity.Principal, requestID st
 			continue
 		}
 		chatReq := req
-		res, err := prov.Chat(ctx, entity.ProviderCredential{BaseURL: ch.BaseURL, APIKey: ch.APIKey}, &chatReq)
+		res, err := prov.Chat(ctx, s.credential(ch), &chatReq)
 		if err != nil {
 			lastErr = err
 			if s.Observer != nil {
@@ -125,7 +152,7 @@ func (s *Service) Stream(ctx context.Context, p entity.Principal, requestID stri
 			lastErr = err
 			continue
 		}
-		events, err := prov.ChatStream(ctx, entity.ProviderCredential{BaseURL: ch.BaseURL, APIKey: ch.APIKey}, &req)
+		events, err := prov.ChatStream(ctx, s.credential(ch), &req)
 		if err != nil {
 			lastErr = err
 			if errors.Is(err, errs.ErrStreamUnsupported) {

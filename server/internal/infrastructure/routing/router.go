@@ -14,6 +14,7 @@ type Router struct {
 	aliases  map[string][]string
 	channels map[string]entity.Channel
 	rand     *rand.Rand
+	health   *Health
 }
 
 func New(aliases []entity.ModelAlias, channels []entity.Channel, r *rand.Rand) *Router {
@@ -30,6 +31,8 @@ func New(aliases []entity.ModelAlias, channels []entity.Channel, r *rand.Rand) *
 	}
 	return &Router{aliases: am, channels: cm, rand: r}
 }
+
+func (r *Router) SetHealth(h *Health) { r.health = h }
 
 func (r *Router) Replace(aliases []entity.ModelAlias, channels []entity.Channel) {
 	am := make(map[string][]string, len(aliases))
@@ -54,15 +57,32 @@ func (r *Router) Candidates(model string) ([]entity.Channel, error) {
 		return nil, errs.ErrInvalidModel
 	}
 	var out []entity.Channel
+	var skippedOpen int
 	for _, id := range ids {
 		c, ok := r.channels[id]
 		if !ok || !c.Enabled {
 			continue
 		}
+		if r.health != nil && r.health.Open(id) {
+			skippedOpen++
+			continue
+		}
 		out = append(out, c)
 	}
 	if len(out) == 0 {
-		return nil, errs.ErrNoAvailableChannel
+		// If all candidates are circuit-open, fall back to enabled channels so traffic can recover.
+		if skippedOpen > 0 {
+			for _, id := range ids {
+				c, ok := r.channels[id]
+				if !ok || !c.Enabled {
+					continue
+				}
+				out = append(out, c)
+			}
+		}
+		if len(out) == 0 {
+			return nil, errs.ErrNoAvailableChannel
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Priority == out[j].Priority {

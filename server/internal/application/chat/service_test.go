@@ -57,6 +57,42 @@ func TestCompleteSuccessEmitsUsage(t *testing.T) {
 	}
 }
 
+func TestCompleteAppliesFXToBillingCurrency(t *testing.T) {
+	router := routing.New(
+		[]entity.ModelAlias{{Alias: "m", Channels: []string{"c1"}}},
+		[]entity.Channel{{ID: "c1", Provider: "openai", BaseURL: "http://x", APIKey: "k", Weight: 1, Priority: 1, Enabled: true}},
+		nil,
+	)
+	meter := metering.NewMemory()
+	prices := entity.PriceBook{Items: []entity.PriceItem{{
+		ModelAlias: "m", Currency: "USD", PromptMicroPer1K: 1_000_000, CompletionMicroPer1K: 1_000_000,
+	}}}
+	svc := chat.New(router, provider.NewRegistry(stubProv{}), meter, prices)
+	svc.SetFX([]entity.FXRate{{ID: "fx1", Source: "USD", Target: "CNY", RateE6: 7_000_000}})
+	svc.SetTenantCurrency(func(string) string { return "CNY" })
+	_, err := svc.Complete(context.Background(), entity.Principal{KeyID: "k1", TenantID: "t1"}, "req-fx", entity.ChatRequest{
+		Model: "m", Messages: []entity.Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := meter.Get("req-fx")
+	if !ok || rec.Currency != "CNY" || rec.FxRateID != "fx1" {
+		t.Fatalf("%+v", rec)
+	}
+	// 1+1 tokens → 2 * 1e6 / 1000 = 2000 USD micro → *7 = 14000 CNY micro
+	if rec.SellMicro != 14_000 {
+		t.Fatalf("sell=%d", rec.SellMicro)
+	}
+}
+
+func TestCredentialKeyRoundRobin(t *testing.T) {
+	ch := entity.Channel{APIKeys: []string{"a", "b"}}
+	if ch.CredentialKey(0) != "a" || ch.CredentialKey(1) != "b" || ch.CredentialKey(2) != "a" {
+		t.Fatal(ch.CredentialKey(0), ch.CredentialKey(1), ch.CredentialKey(2))
+	}
+}
+
 // UT-CHAT-02
 func TestCompleteFailureNotifiesObserver(t *testing.T) {
 	router := routing.New(

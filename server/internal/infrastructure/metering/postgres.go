@@ -26,8 +26,8 @@ func (m *Postgres) Emit(r entity.UsageRecord) {
 	_, _ = m.db.ExecContext(ctx, `
 INSERT INTO usage_records (
   request_id, tenant_id, key_id, model_alias, channel_id,
-  prompt_tokens, completion_tokens, status, sell_micro, sell_currency
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+  prompt_tokens, completion_tokens, status, sell_micro, sell_currency, fx_rate_id
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 ON CONFLICT (request_id) DO UPDATE SET
   tenant_id = EXCLUDED.tenant_id,
   key_id = EXCLUDED.key_id,
@@ -37,9 +37,10 @@ ON CONFLICT (request_id) DO UPDATE SET
   completion_tokens = EXCLUDED.completion_tokens,
   status = EXCLUDED.status,
   sell_micro = EXCLUDED.sell_micro,
-  sell_currency = EXCLUDED.sell_currency
+  sell_currency = EXCLUDED.sell_currency,
+  fx_rate_id = EXCLUDED.fx_rate_id
 `, r.RequestID, r.TenantID, r.KeyID, r.ModelAlias, nullStr(r.ChannelID),
-		r.PromptTokens, r.CompletionTokens, r.Status, r.SellMicro, curr)
+		r.PromptTokens, r.CompletionTokens, r.Status, r.SellMicro, curr, r.FxRateID)
 }
 
 func (m *Postgres) Get(requestID string) (entity.UsageRecord, bool) {
@@ -48,9 +49,9 @@ func (m *Postgres) Get(requestID string) (entity.UsageRecord, bool) {
 	var r entity.UsageRecord
 	var ch sql.NullString
 	err := m.db.QueryRowContext(ctx, `
-SELECT request_id, tenant_id, key_id, model_alias, channel_id, prompt_tokens, completion_tokens, status, sell_micro, sell_currency
+SELECT request_id, tenant_id, key_id, model_alias, channel_id, prompt_tokens, completion_tokens, status, sell_micro, sell_currency, COALESCE(fx_rate_id,'')
 FROM usage_records WHERE request_id = $1
-`, requestID).Scan(&r.RequestID, &r.TenantID, &r.KeyID, &r.ModelAlias, &ch, &r.PromptTokens, &r.CompletionTokens, &r.Status, &r.SellMicro, &r.Currency)
+`, requestID).Scan(&r.RequestID, &r.TenantID, &r.KeyID, &r.ModelAlias, &ch, &r.PromptTokens, &r.CompletionTokens, &r.Status, &r.SellMicro, &r.Currency, &r.FxRateID)
 	if err != nil {
 		return entity.UsageRecord{}, false
 	}
@@ -65,7 +66,7 @@ func (m *Postgres) List(tenantID string) []entity.UsageRecord {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	q := `
-SELECT request_id, tenant_id, key_id, model_alias, channel_id, prompt_tokens, completion_tokens, status, sell_micro, sell_currency
+SELECT request_id, tenant_id, key_id, model_alias, channel_id, prompt_tokens, completion_tokens, status, sell_micro, sell_currency, COALESCE(fx_rate_id,'')
 FROM usage_records`
 	args := []any{}
 	if tenantID != "" {
@@ -82,7 +83,7 @@ FROM usage_records`
 	for rows.Next() {
 		var r entity.UsageRecord
 		var ch sql.NullString
-		if err := rows.Scan(&r.RequestID, &r.TenantID, &r.KeyID, &r.ModelAlias, &ch, &r.PromptTokens, &r.CompletionTokens, &r.Status, &r.SellMicro, &r.Currency); err != nil {
+		if err := rows.Scan(&r.RequestID, &r.TenantID, &r.KeyID, &r.ModelAlias, &ch, &r.PromptTokens, &r.CompletionTokens, &r.Status, &r.SellMicro, &r.Currency, &r.FxRateID); err != nil {
 			continue
 		}
 		if ch.Valid {

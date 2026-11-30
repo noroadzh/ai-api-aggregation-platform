@@ -35,7 +35,7 @@
 
 **测试：** 用例编写说明与用例文档见 [`docs/05-测试/`](./docs/05-测试/)；自动化：`cd server && go test ./...`（含 `tests/integration`），`cd web && npm test`，`cd web && npm run test:e2e`；CI：`.github/workflows/ci.yml`。
 
-**一键本地栈：** `cd deploy && docker compose up -d --build` → `http://localhost:8080`；可选 `--profile oidc` / `--profile observe`；持久化验收 `./scripts/acceptance-persist.sh`；安全见 [`docs/03-交付实施/安全配置要点.md`](./docs/03-交付实施/安全配置要点.md)。
+**一键本地栈：** `cd deploy && docker compose up -d --build` → `http://localhost:8080`；可选 `--profile oidc` / `--profile observe`；持久化验收 `./scripts/acceptance-persist.sh`；接入见 [`docs/03-交付实施/接入指南.md`](./docs/03-交付实施/接入指南.md)；安全见 [`docs/03-交付实施/安全配置要点.md`](./docs/03-交付实施/安全配置要点.md)。
 
 ## 仓库结构
 

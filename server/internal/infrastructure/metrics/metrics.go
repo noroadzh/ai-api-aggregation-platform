@@ -17,6 +17,11 @@ var (
 		Name: "aigw_channel_failures_total",
 		Help: "Upstream channel failures during failover",
 	}, []string{"channel_id"})
+	ChatDuration = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "aigw_chat_duration_seconds",
+		Help:    "Chat completion latency (gateway observed)",
+		Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30},
+	})
 )
 
 func Handler() http.Handler {
@@ -32,4 +37,11 @@ func IncChannelFail(channelID string) {
 		channelID = "unknown"
 	}
 	ChannelFailures.WithLabelValues(channelID).Inc()
+}
+
+func ObserveChatDuration(seconds float64) {
+	if seconds < 0 {
+		return
+	}
+	ChatDuration.Observe(seconds)
 }

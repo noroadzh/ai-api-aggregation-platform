@@ -6,6 +6,22 @@ deployment:
 # Optional ops alert webhook (P6). Omit to disable.
 # alerts:
 #   webhook_url: "http://127.0.0.1:9999/hooks/aigw"
+#   balance_warn_micro: 1000000   # warn when balance < 1.00
+#   circuit_failures: 3
+#   circuit_cooldown_s: 60
+
+logging:
+  access: true
+  redact_messages: true
+  max_message_chars: 0
+
+# Platform FX table (B-02b). rate_e6: 1 source = rate_e6/1e6 target.
+# fx_rates:
+#   - id: fx_usd_cny_20261130
+#     source: USD
+#     target: CNY
+#     rate_e6: 7200000
+#     effective_from: "2026-01-01T00:00:00Z"
 
 auth:
   allow_register: true
@@ -91,6 +107,7 @@ channels:
     provider: openai
     base_url: https://api.openai.com
     api_key: sk-upstream-openai-placeholder
+    # api_keys: [sk-a, sk-b]  # optional multi-key pool (R-04); overrides single api_key when set
     weight: 100
     priority: 10
     enabled: true

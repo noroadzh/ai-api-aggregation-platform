@@ -34,6 +34,7 @@ type Server struct {
 	Wallet            *wallet.Store
 	OIDC              *conf.OIDC
 	ExposeVerifyToken bool
+	BalanceWarnMicro  int64
 	Mux               *http.ServeMux
 	ready             readyState
 	oidcMu            sync.RWMutex
@@ -165,6 +166,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	reqID := newRequestID()
 	w.Header().Set("X-Request-Id", reqID)
 	p := principalFrom(r.Context())
+	start := time.Now()
 
 	var req entity.ChatRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -193,10 +195,12 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	if req.Stream {
 		s.handleChatStream(w, r, reqID, p, req, estimate)
+		metrics.ObserveChatDuration(time.Since(start).Seconds())
 		return
 	}
 
 	res, err := s.Chat.Complete(r.Context(), p, reqID, req)
+	metrics.ObserveChatDuration(time.Since(start).Seconds())
 	if err != nil {
 		metrics.IncChat("error")
 		writeDomainErr(w, err)
@@ -205,6 +209,31 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	metrics.IncChat("ok")
 	s.settleQuota(p, reqID, estimate)
 	writeJSON(w, http.StatusOK, res.Response)
+}
+
+func (s *Server) warnLowBalance(p entity.Principal) {
+	if s.BalanceWarnMicro <= 0 {
+		return
+	}
+	var bal int64
+	ok := false
+	if s.Ctrl != nil && s.Ctrl.Users != nil {
+		if b, _, found := s.Ctrl.Users.Balance(p.TenantID); found {
+			bal, ok = b, true
+		}
+	}
+	if !ok && s.Balance != nil && s.Balance.Enabled() {
+		// BalanceBook has no Get; skip warn when only memory book without Users.
+		return
+	}
+	if ok && bal < s.BalanceWarnMicro {
+		s.alert(entity.AlertEvent{
+			Type: "balance_low", Severity: "warning",
+			Message:  "tenant balance below warn threshold",
+			TenantID: p.TenantID, KeyID: p.KeyID,
+			Meta: map[string]any{"balance_micro": bal, "warn_micro": s.BalanceWarnMicro},
+		})
+	}
 }
 
 func (s *Server) hasCredit(tenantID string) bool {
@@ -234,6 +263,7 @@ func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
 		} else if s.Balance != nil && s.Balance.Enabled() {
 			s.Balance.Debit(p.TenantID, rec.SellMicro)
 		}
+		s.warnLowBalance(p)
 	}
 	actual := rec.PromptTokens + rec.CompletionTokens
 	if s.RateLimit != nil && actual > estimate {

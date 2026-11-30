@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"gopkg.in/yaml.v3"
@@ -22,9 +23,26 @@ type File struct {
 	Users        []SeedUser    `yaml:"users"`
 	Auth         Auth          `yaml:"auth"`
 	PriceBook    PriceBook     `yaml:"price_book"`
+	FXRates      []FXRate      `yaml:"fx_rates"`
 	Tenants      []Tenant      `yaml:"tenants"`
 	Alerts       Alerts        `yaml:"alerts"`
 	Secrets      Secrets       `yaml:"secrets"`
+	Logging      Logging       `yaml:"logging"`
+}
+
+type Logging struct {
+	Access           bool `yaml:"access"`             // structured access log
+	RedactMessages   bool `yaml:"redact_messages"`    // never log raw chat content
+	MaxMessageChars  int  `yaml:"max_message_chars"`  // 0 = omit body entirely when redacting
+}
+
+type FXRate struct {
+	ID            string `yaml:"id"`
+	Source        string `yaml:"source"`
+	Target        string `yaml:"target"`
+	RateE6        int64  `yaml:"rate_e6"` // 1 source = rate_e6/1e6 target
+	EffectiveFrom string `yaml:"effective_from"` // RFC3339
+	EffectiveTo   string `yaml:"effective_to"`
 }
 
 type Auth struct {
@@ -59,7 +77,10 @@ type SeedUser struct {
 }
 
 type Alerts struct {
-	WebhookURL string `yaml:"webhook_url"`
+	WebhookURL       string `yaml:"webhook_url"`
+	BalanceWarnMicro int64  `yaml:"balance_warn_micro"` // warn when balance drops below after debit
+	CircuitFailures  int    `yaml:"circuit_failures"`   // consecutive fails before open (default 3)
+	CircuitCooldownS int    `yaml:"circuit_cooldown_s"` // seconds open (default 60)
 }
 
 type PriceBook struct {
@@ -118,13 +139,14 @@ type ModelAlias struct {
 }
 
 type Channel struct {
-	ID       string `yaml:"id"`
-	Provider string `yaml:"provider"`
-	BaseURL  string `yaml:"base_url"`
-	APIKey   string `yaml:"api_key"`
-	Weight   int    `yaml:"weight"`
-	Priority int    `yaml:"priority"`
-	Enabled  bool   `yaml:"enabled"`
+	ID       string   `yaml:"id"`
+	Provider string   `yaml:"provider"`
+	BaseURL  string   `yaml:"base_url"`
+	APIKey   string   `yaml:"api_key"`
+	APIKeys  []string `yaml:"api_keys"`
+	Weight   int      `yaml:"weight"`
+	Priority int      `yaml:"priority"`
+	Enabled  bool     `yaml:"enabled"`
 }
 
 func Load(path string) (*File, error) {
@@ -210,10 +232,32 @@ func (f *File) ApplyEnv() {
 func (f *File) DomainChannels() []entity.Channel {
 	out := make([]entity.Channel, 0, len(f.Channels))
 	for _, c := range f.Channels {
+		keys := append([]string(nil), c.APIKeys...)
 		out = append(out, entity.Channel{
-			ID: c.ID, Provider: c.Provider, BaseURL: c.BaseURL, APIKey: c.APIKey,
+			ID: c.ID, Provider: c.Provider, BaseURL: c.BaseURL, APIKey: c.APIKey, APIKeys: keys,
 			Weight: c.Weight, Priority: c.Priority, Enabled: c.Enabled,
 		})
+	}
+	return out
+}
+
+func (f *File) DomainFXRates() []entity.FXRate {
+	out := make([]entity.FXRate, 0, len(f.FXRates))
+	for _, r := range f.FXRates {
+		fr := entity.FXRate{
+			ID: r.ID, Source: r.Source, Target: r.Target, RateE6: r.RateE6,
+		}
+		if r.EffectiveFrom != "" {
+			if t, err := time.Parse(time.RFC3339, r.EffectiveFrom); err == nil {
+				fr.EffectiveFrom = t
+			}
+		}
+		if r.EffectiveTo != "" {
+			if t, err := time.Parse(time.RFC3339, r.EffectiveTo); err == nil {
+				fr.EffectiveTo = t
+			}
+		}
+		out = append(out, fr)
 	}
 	return out
 }

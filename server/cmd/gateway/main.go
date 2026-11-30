@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/catalog"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/chat"
@@ -27,6 +28,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/anthropic"
 	openaiadapter "github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/openai"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/ratelimit"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/reqlog"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/secrets"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/sessions"
@@ -36,7 +38,8 @@ import (
 )
 
 type channelObs struct {
-	rules *alert.Rules
+	rules  *alert.Rules
+	health *routing.Health
 }
 
 func (o channelObs) ChannelFailed(id string) {
@@ -44,11 +47,17 @@ func (o channelObs) ChannelFailed(id string) {
 	if o.rules != nil {
 		o.rules.ChannelFailed(id)
 	}
+	if o.health != nil {
+		o.health.Fail(id)
+	}
 }
 
 func (o channelObs) ChannelOK(id string) {
 	if o.rules != nil {
 		o.rules.ChannelOK(id)
+	}
+	if o.health != nil {
+		o.health.OK(id)
 	}
 }
 
@@ -162,9 +171,13 @@ func main() {
 		log.Printf("balance: unlimited (no tenants configured)")
 	}
 
+	health := routing.NewHealth(cfg.Alerts.CircuitFailures, time.Duration(cfg.Alerts.CircuitCooldownS)*time.Second)
+	router.SetHealth(health)
+
 	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient), anthropic.New(http.DefaultClient))
 	prices := cfg.DomainPriceBook()
 	chatSvc := chat.New(router, reg, meter, prices)
+	chatSvc.SetFX(cfg.DomainFXRates())
 	catalogSvc := catalog.New(aliasList(aliases))
 	ctrl := control.New(store, meter, prices)
 	users := userstore.NewMemory(cfg)
@@ -180,8 +193,19 @@ func main() {
 		log.Printf("users: memory")
 	}
 	ctrl.SetUsers(users)
-	log.Printf("auth: allow_register=%v require_email_verify=%v users=%d",
-		cfg.Auth.AllowRegister, cfg.Auth.RequireEmailVerify, len(users.List()))
+	chatSvc.SetTenantCurrency(func(tenantID string) string {
+		if _, cur, ok := users.Balance(tenantID); ok && cur != "" {
+			return cur
+		}
+		for _, t := range cfg.Tenants {
+			if t.ID == tenantID && t.Currency != "" {
+				return t.Currency
+			}
+		}
+		return "USD"
+	})
+	log.Printf("auth: allow_register=%v require_email_verify=%v users=%d fx_rates=%d",
+		cfg.Auth.AllowRegister, cfg.Auth.RequireEmailVerify, len(users.List()), len(cfg.FXRates))
 
 	wallets := wallet.New()
 	if db != nil {
@@ -195,6 +219,7 @@ func main() {
 
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)
 	srv.ExposeVerifyToken = cfg.Auth.ExposeVerifyToken
+	srv.BalanceWarnMicro = cfg.Alerts.BalanceWarnMicro
 	srv.SetBalance(bal)
 	srv.SetAudit(audit.NewMemory())
 	srv.SetWallet(wallets)
@@ -211,8 +236,12 @@ func main() {
 		log.Printf("alerts: webhook disabled")
 	}
 	srv.SetAlerter(alerter)
-	rules := alert.NewRules(3, alerter)
-	chatSvc.SetObserver(channelObs{rules: rules})
+	failThresh := cfg.Alerts.CircuitFailures
+	if failThresh <= 0 {
+		failThresh = 3
+	}
+	rules := alert.NewRules(failThresh, alerter)
+	chatSvc.SetObserver(channelObs{rules: rules, health: health})
 	srv.SetReadyChecks(ready)
 
 	dist := resolveWebDist(*webDist)
@@ -223,8 +252,17 @@ func main() {
 		log.Printf("console static: not found (build web/ or pass -web); GET / will show setup hints")
 	}
 
+	handler := http.Handler(srv.Handler())
+	if cfg.Logging.Access {
+		handler = reqlog.Middleware(reqlog.Config{
+			Enabled: true, RedactMessages: cfg.Logging.RedactMessages || cfg.Logging.MaxMessageChars == 0,
+			MaxMessageChars: cfg.Logging.MaxMessageChars,
+		}, handler)
+		log.Printf("access log: enabled redact_messages=%v", cfg.Logging.RedactMessages || cfg.Logging.MaxMessageChars == 0)
+	}
+
 	log.Printf("gateway listening on %s (metrics /metrics)", cfg.ListenAddr)
-	if err := http.ListenAndServe(cfg.ListenAddr, srv.Handler()); err != nil {
+	if err := http.ListenAndServe(cfg.ListenAddr, handler); err != nil {
 		log.Fatal(err)
 	}
 }
