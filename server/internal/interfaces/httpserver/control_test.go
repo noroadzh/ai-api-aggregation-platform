@@ -424,3 +424,67 @@ func TestUsageCSVExport(t *testing.T) {
 		t.Fatalf("body=%q", body)
 	}
 }
+
+func TestChannelAndAliasCRUD(t *testing.T) {
+	ts := buildWithControl(t)
+	defer ts.Close()
+	tok := loginToken(t, ts, "/api/admin/login", "admin", "admin-demo")
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/admin/channels", bytes.NewBufferString(
+		`{"id":"c2","name":"Second","provider":"openai","base_url":"http://y","api_key":"secret","weight":2,"priority":5,"enabled":true}`,
+	))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("create channel %d", res.StatusCode)
+	}
+	var ch map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&ch)
+	if ch["id"] != "c2" {
+		t.Fatalf("id=%v", ch["id"])
+	}
+	if _, ok := ch["api_key"]; ok {
+		t.Fatal("api_key leaked")
+	}
+
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/admin/model-aliases", bytes.NewBufferString(
+		`{"alias":"gpt-new","channel_ids":["c1","c2"],"description":"demo"}`,
+	))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	res2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != 200 {
+		t.Fatalf("create alias %d", res2.StatusCode)
+	}
+
+	req, _ = http.NewRequest(http.MethodDelete, ts.URL+"/api/admin/model-aliases/gpt-new", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	res3, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res3.Body.Close()
+	if res3.StatusCode != 200 {
+		t.Fatalf("delete alias %d", res3.StatusCode)
+	}
+
+	req, _ = http.NewRequest(http.MethodDelete, ts.URL+"/api/admin/channels/c2", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	res4, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res4.Body.Close()
+	if res4.StatusCode != 200 {
+		t.Fatalf("delete channel %d", res4.StatusCode)
+	}
+}

@@ -2,6 +2,7 @@ package userstore
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -20,6 +21,7 @@ type Memory struct {
 	byUser        map[string]*record // username lower
 	byID          map[string]*record
 	sessions      map[string]entity.Session
+	db            *sql.DB
 }
 
 type record struct {
@@ -128,6 +130,7 @@ func (m *Memory) createUnlocked(username, password, display string, role entity.
 	}
 	m.byUser[userKey] = rec
 	m.byID[id] = rec
+	m.persistRec(rec)
 	return nil
 }
 
@@ -261,6 +264,7 @@ func (m *Memory) Patch(id string, p PatchUser) (entity.User, error) {
 		}
 		rec.PasswordHash = string(hash)
 	}
+	m.persistRec(rec)
 	return rec.User, nil
 }
 
@@ -281,6 +285,7 @@ func (m *Memory) UpdateSelf(username string, display *string, password *string) 
 		}
 		rec.PasswordHash = string(hash)
 	}
+	m.persistRec(rec)
 	return rec.User, nil
 }
 
@@ -304,6 +309,7 @@ func (m *Memory) Debit(tenantID string, micro int64) {
 	for _, rec := range m.byID {
 		if rec.TenantID == tenantID && rec.Role == entity.UserRoleUser {
 			rec.BalanceMicro -= micro
+			m.persistRec(rec)
 			return
 		}
 	}

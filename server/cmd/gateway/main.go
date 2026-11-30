@@ -65,8 +65,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("postgres: %v", err)
 		}
-		mig := filepath.Join(*migrationsDir, "001_init.sql")
-		if err := postgres.Migrate(db, mig); err != nil {
+		if err := postgres.MigrateDir(db, *migrationsDir); err != nil {
 			log.Fatalf("migrate: %v", err)
 		}
 		meter = metering.NewPostgres(db)
@@ -103,6 +102,14 @@ func main() {
 	catalogSvc := catalog.New(aliasList(aliases))
 	ctrl := control.New(store, meter, prices)
 	users := userstore.NewMemory(cfg)
+	if db != nil {
+		if err := users.AttachDB(db); err != nil {
+			log.Fatalf("users persist: %v", err)
+		}
+		log.Printf("users: postgres-backed")
+	} else {
+		log.Printf("users: memory")
+	}
 	ctrl.SetUsers(users)
 	log.Printf("auth: allow_register=%v users=%d", cfg.Auth.AllowRegister, len(users.List()))
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)

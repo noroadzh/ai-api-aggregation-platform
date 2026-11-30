@@ -1,0 +1,57 @@
+# 剩余功能开发计划（接 P1–P6 + 统一用户）
+
+> 基于 2026-11-30 现状盘点。已完成片：Gateway MVP、控制面接线、可选 PG/Redis 用量限流、价目账单、配额、双形态、审计/导出、统一登录用户管理（内存）。
+
+## 建议实施顺序
+
+| 序 | Change（拟） | 目标 | 优先级 | 状态 |
+|---|---|---|---|---|
+| **P7** | `control-plane-postgres` | 用户（及会话相关）落 PostgreSQL；重启不丢注册用户；DSN 可选，无 DSN 仍内存 | P0 | **已完成** |
+| **P8** | `channel-model-console-crud` | 控制台渠道/模型别名完整 CRUD（不仅启停）；密钥创建/更新时写一次、列表脱敏 | P0 | **已完成** |
+| P9 | `wallet-redeem-mvp` | 充值码/调账流水、余额变动审计（对齐 NewAPI 钱包） | P1 | 待办（下一轮优先） |
+| P10 | `api-key-pg` | API Key 元数据与哈希落库；控制面与数据面同源 | P1 | 待办 |
+| P11 | `channel-secret-kms` | 渠道上游 Key 加密落库（`channel_secrets`），禁明文 YAML 长期存 | P1 | 待办 |
+| P12 | `invoice-ledger-pg` | 账单/账本行落 PG；对账导出读库 | P1 | 待办 |
+| P13 | `observability-metrics` | Prometheus 指标 + 基础 Grafana 说明；可选 OTel | P2 | 待办 |
+| P14 | `alert-rules-engine` | 错误率/渠道连续失败规则（不止事件 webhook） | P2 | 待办 |
+| P15 | `auth-oidc-email` | OIDC/邮箱验证（企业项） | P2 | 待办 |
+| P16 | `openspec-archive-sync` | 归档 P1–P6 + user-console-auth，同步主规格 | P0（穿插） | 待办 |
+| P17 | `docs-readme-sync` | README 账号/进度与实现一致 | P0（穿插） | **本轮一并做** |
+
+## 本轮（P7+P8+P17）— 已完成
+
+### P7 用户落 PG
+- [x] 迁移 `002_users_extend.sql`
+- [x] `userstore.AttachDB` 写穿；`main` 用 `MigrateDir`
+- [x] 无 DSN 仍内存；库空则种子配置用户
+
+### P8 渠道/模型 CRUD
+- [x] Admin API POST/PUT/DELETE 渠道与别名
+- [x] 控制台表单 + 编辑/删除
+- [x] `notify`/`refreshCatalog` + 审计；单测覆盖
+
+### P17
+- [x] README 进度与账号、指向本计划
+
+## 下一轮建议（未做部分开发计划）
+
+| 序 | 目标 | 关键交付 | 预估 |
+|---|---|---|---|
+| **P9** | 钱包/充值码 MVP | 充值码表 + 兑换 API；调账审计；控制台余额/兑换入口 | 1–2d |
+| **P10** | API Key 落 PG | `api_keys` 读写与数据面 `authn` 同源；控制台创建仍一次性明文 | 1–2d |
+| **P11** | 渠道密钥加密 | `channel_secrets` + 本地 KEK；列表仍脱敏；YAML 仅启动种子 | 1–2d |
+| **P12** | 账单落库 | invoices/usage 读 PG；重建发票写库 | 1d |
+| **P16** | OpenSpec 归档 | archive user-console-auth + P7/P8；sync 主规格 | 0.5d |
+| P13–P15 | 可观测 / 告警规则 / OIDC | 按企业节奏 | 另排 |
+
+### P9 验收要点
+- 管理员生成充值码；用户兑换后 `balance_micro` 增加且有审计
+- 无 PG 时可用内存表；有 PG 时重启不丢码与余额
+
+## 验收（本轮）
+- `go test ./...`、`web` test/build
+- 有 DSN：注册用户重启仍在；无 DSN：行为与现网一致
+- 控制台可新增渠道/别名并启停影响路由
+
+## 后续依赖
+P9 依赖用户余额模型（已有）；P10/P11 依赖 P7/P8 控制面写路径稳定。

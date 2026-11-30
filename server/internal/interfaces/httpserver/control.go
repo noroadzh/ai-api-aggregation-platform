@@ -8,6 +8,7 @@ import (
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/control"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
 )
 
 func (s *Server) mountControl(ctrl *control.Service) {
@@ -19,8 +20,14 @@ func (s *Server) mountControl(ctrl *control.Service) {
 	s.Mux.HandleFunc("POST /api/admin/login", s.handleAdminLogin)
 	s.Mux.HandleFunc("POST /api/tenant/login", s.handleTenantLogin)
 	s.Mux.HandleFunc("GET /api/admin/channels", s.withSession(entity.RoleAdmin, s.handleListChannels))
+	s.Mux.HandleFunc("POST /api/admin/channels", s.withSession(entity.RoleAdmin, s.handleUpsertChannel))
+	s.Mux.HandleFunc("PUT /api/admin/channels/{id}", s.withSession(entity.RoleAdmin, s.handlePutChannel))
 	s.Mux.HandleFunc("PATCH /api/admin/channels/{id}", s.withSession(entity.RoleAdmin, s.handlePatchChannel))
+	s.Mux.HandleFunc("DELETE /api/admin/channels/{id}", s.withSession(entity.RoleAdmin, s.handleDeleteChannel))
 	s.Mux.HandleFunc("GET /api/admin/model-aliases", s.withSession(entity.RoleAdmin, s.handleListAliases))
+	s.Mux.HandleFunc("POST /api/admin/model-aliases", s.withSession(entity.RoleAdmin, s.handleUpsertAlias))
+	s.Mux.HandleFunc("PUT /api/admin/model-aliases/{alias}", s.withSession(entity.RoleAdmin, s.handlePutAlias))
+	s.Mux.HandleFunc("DELETE /api/admin/model-aliases/{alias}", s.withSession(entity.RoleAdmin, s.handleDeleteAlias))
 	s.Mux.HandleFunc("GET /api/tenant/keys", s.withSession(entity.RoleUser, s.handleListKeys))
 	s.Mux.HandleFunc("POST /api/tenant/keys", s.withSession(entity.RoleUser, s.handleCreateKey))
 	s.Mux.HandleFunc("POST /api/tenant/keys/{id}/revoke", s.withSession(entity.RoleUser, s.handleRevokeKey))
@@ -103,6 +110,63 @@ func (s *Server) handleListChannels(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListChannels())
 }
 
+func (s *Server) handleUpsertChannel(w http.ResponseWriter, r *http.Request) {
+	s.writeChannel(w, r, "")
+}
+
+func (s *Server) handlePutChannel(w http.ResponseWriter, r *http.Request) {
+	s.writeChannel(w, r, r.PathValue("id"))
+}
+
+func (s *Server) writeChannel(w http.ResponseWriter, r *http.Request, pathID string) {
+	var body struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Provider string `json:"provider"`
+		BaseURL  string `json:"base_url"`
+		APIKey   string `json:"api_key"`
+		Weight   int    `json:"weight"`
+		Priority int    `json:"priority"`
+		Enabled  *bool  `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid JSON")
+		return
+	}
+	id := pathID
+	if id == "" {
+		id = body.ID
+	}
+	enabled := true
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	view, err := s.Ctrl.Store.UpsertChannel(controlstore.ChannelInput{
+		ID: id, Name: body.Name, Provider: body.Provider, BaseURL: body.BaseURL,
+		APIKey: body.APIKey, Weight: body.Weight, Priority: body.Priority, Enabled: enabled,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	s.refreshCatalog()
+	sess := sessionFrom(r.Context())
+	s.audit(sess.Username, "channel.upsert", view.ID, view.Provider)
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleDeleteChannel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.Ctrl.Store.DeleteChannel(id) {
+		writeErr(w, http.StatusNotFound, "not_found", "channel not found")
+		return
+	}
+	s.refreshCatalog()
+	sess := sessionFrom(r.Context())
+	s.audit(sess.Username, "channel.delete", id, "")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *Server) handlePatchChannel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var body struct {
@@ -131,6 +195,61 @@ func (s *Server) handlePatchChannel(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListAliases(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListAliases())
+}
+
+func (s *Server) handleUpsertAlias(w http.ResponseWriter, r *http.Request) {
+	s.writeAlias(w, r, "")
+}
+
+func (s *Server) handlePutAlias(w http.ResponseWriter, r *http.Request) {
+	s.writeAlias(w, r, r.PathValue("alias"))
+}
+
+func (s *Server) writeAlias(w http.ResponseWriter, r *http.Request, pathAlias string) {
+	var body struct {
+		Alias       string   `json:"alias"`
+		ChannelIDs  []string `json:"channel_ids"`
+		Description string   `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid JSON")
+		return
+	}
+	alias := pathAlias
+	if alias == "" {
+		alias = body.Alias
+	}
+	view, err := s.Ctrl.Store.UpsertAlias(controlstore.AliasInput{
+		Alias: alias, ChannelIDs: body.ChannelIDs, Description: body.Description,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	s.refreshCatalog()
+	sess := sessionFrom(r.Context())
+	s.audit(sess.Username, "alias.upsert", view.Alias, "")
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleDeleteAlias(w http.ResponseWriter, r *http.Request) {
+	alias := r.PathValue("alias")
+	if !s.Ctrl.Store.DeleteAlias(alias) {
+		writeErr(w, http.StatusNotFound, "not_found", "alias not found")
+		return
+	}
+	s.refreshCatalog()
+	sess := sessionFrom(r.Context())
+	s.audit(sess.Username, "alias.delete", alias, "")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) refreshCatalog() {
+	if s.Catalog == nil || s.Ctrl == nil {
+		return
+	}
+	aliases, _ := s.Ctrl.Store.Snapshot()
+	s.Catalog.Replace(aliases)
 }
 
 func (s *Server) handleListKeys(w http.ResponseWriter, r *http.Request) {

@@ -194,6 +194,81 @@ func (m *Memory) SetChannelEnabled(id string, enabled bool) bool {
 	return found
 }
 
+type ChannelInput struct {
+	ID       string
+	Name     string
+	Provider string
+	BaseURL  string
+	APIKey   string
+	Weight   int
+	Priority int
+	Enabled  bool
+}
+
+func (m *Memory) UpsertChannel(in ChannelInput) (entity.ChannelView, error) {
+	if in.ID == "" || in.Provider == "" || in.BaseURL == "" {
+		return entity.ChannelView{}, fmt.Errorf("invalid_request")
+	}
+	if in.Weight <= 0 {
+		in.Weight = 1
+	}
+	name := in.Name
+	if name == "" {
+		name = in.ID
+	}
+	m.mu.Lock()
+	found := false
+	for i := range m.channels {
+		if m.channels[i].ID == in.ID {
+			ch := &m.channels[i]
+			ch.Provider = in.Provider
+			ch.BaseURL = in.BaseURL
+			if in.APIKey != "" {
+				ch.APIKey = in.APIKey
+			}
+			ch.Weight = in.Weight
+			ch.Priority = in.Priority
+			ch.Enabled = in.Enabled
+			m.names[in.ID] = name
+			found = true
+			break
+		}
+	}
+	if !found {
+		m.channels = append(m.channels, entity.Channel{
+			ID: in.ID, Provider: in.Provider, BaseURL: in.BaseURL, APIKey: in.APIKey,
+			Weight: in.Weight, Priority: in.Priority, Enabled: in.Enabled,
+		})
+		m.names[in.ID] = name
+	}
+	m.mu.Unlock()
+	m.notify()
+	return entity.ChannelView{
+		ID: in.ID, Name: name, Provider: in.Provider, BaseURL: in.BaseURL,
+		Weight: in.Weight, Priority: in.Priority, Enabled: in.Enabled,
+	}, nil
+}
+
+func (m *Memory) DeleteChannel(id string) bool {
+	m.mu.Lock()
+	idx := -1
+	for i := range m.channels {
+		if m.channels[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		m.mu.Unlock()
+		return false
+	}
+	m.channels = append(m.channels[:idx], m.channels[idx+1:]...)
+	delete(m.names, id)
+	m.mu.Unlock()
+	m.notify()
+	return true
+}
+
 func (m *Memory) ListAliases() []entity.ModelAliasView {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -205,6 +280,57 @@ func (m *Memory) ListAliases() []entity.ModelAliasView {
 		})
 	}
 	return out
+}
+
+type AliasInput struct {
+	Alias       string
+	ChannelIDs  []string
+	Description string
+}
+
+func (m *Memory) UpsertAlias(in AliasInput) (entity.ModelAliasView, error) {
+	if in.Alias == "" || len(in.ChannelIDs) == 0 {
+		return entity.ModelAliasView{}, fmt.Errorf("invalid_request")
+	}
+	m.mu.Lock()
+	found := false
+	for i := range m.aliases {
+		if m.aliases[i].Alias == in.Alias {
+			m.aliases[i].Channels = append([]string(nil), in.ChannelIDs...)
+			found = true
+			break
+		}
+	}
+	if !found {
+		m.aliases = append(m.aliases, entity.ModelAlias{Alias: in.Alias, Channels: append([]string(nil), in.ChannelIDs...)})
+	}
+	m.aliasMeta[in.Alias] = in.Description
+	m.mu.Unlock()
+	m.notify()
+	return entity.ModelAliasView{
+		ID: "ma_" + in.Alias, Alias: in.Alias, ChannelIDs: append([]string(nil), in.ChannelIDs...),
+		Description: in.Description,
+	}, nil
+}
+
+func (m *Memory) DeleteAlias(alias string) bool {
+	m.mu.Lock()
+	idx := -1
+	for i := range m.aliases {
+		if m.aliases[i].Alias == alias {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		m.mu.Unlock()
+		return false
+	}
+	m.aliases = append(m.aliases[:idx], m.aliases[idx+1:]...)
+	delete(m.aliasMeta, alias)
+	m.mu.Unlock()
+	m.notify()
+	return true
 }
 
 func (m *Memory) ListKeys(tenantID string) []entity.APIKeyView {

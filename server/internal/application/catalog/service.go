@@ -13,3 +13,7 @@ func New(aliases []entity.ModelAlias) *Service {
 func (s *Service) ListAliases() []entity.ModelAlias {
 	return append([]entity.ModelAlias(nil), s.aliases...)
 }
+
+func (s *Service) Replace(aliases []entity.ModelAlias) {
+	s.aliases = append([]entity.ModelAlias(nil), aliases...)
+}

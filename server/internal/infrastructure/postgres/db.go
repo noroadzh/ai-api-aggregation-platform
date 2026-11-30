@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -36,6 +39,28 @@ func Migrate(db *sql.DB, migrationPath string) error {
 	defer cancel()
 	if _, err := db.ExecContext(ctx, string(b)); err != nil {
 		return fmt.Errorf("migrate: %w", err)
+	}
+	return nil
+}
+
+// MigrateDir runs all *.sql files in dir in lexicographic order.
+func MigrateDir(db *sql.DB, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read migrations dir: %w", err)
+	}
+	var files []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		files = append(files, filepath.Join(dir, e.Name()))
+	}
+	sort.Strings(files)
+	for _, f := range files {
+		if err := Migrate(db, f); err != nil {
+			return err
+		}
 	}
 	return nil
 }
