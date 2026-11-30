@@ -61,6 +61,24 @@ paths:
       responses:
         "200":
           description: Embedding vectors
+  /v1/images/generations:
+    post:
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                model: {type: string}
+                prompt: {type: string}
+                n: {type: integer}
+                size: {type: string}
+      responses:
+        "200":
+          description: Image generation result
 components:
   securitySchemes:
     bearerAuth:

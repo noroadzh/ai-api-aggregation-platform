@@ -41,20 +41,37 @@ type Server struct {
 		Acquire(keyID string) bool
 		Release(keyID string)
 	}
+	Budget interface {
+		Enabled() bool
+		Allow(tenantID string, estimateTokens int) bool
+		Commit(tenantID string, actualTokens int)
+	}
+	Safety interface {
+		Check(ctx context.Context, tenantID, keyID, model string, texts []string) error
+	}
+	Risk interface {
+		Observe(tenantID, keyID string, success bool)
+		NoteRPMBurst(tenantID, keyID string, denies int)
+	}
 	EmbedFn func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error)
-	Mux     *http.ServeMux
-	ready   readyState
-	oidcMu  sync.RWMutex
-	oidcRT  *oidcRuntime
+	ImageFn func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error)
+	rpmDeny   map[string]int
+	rpmDenyMu sync.Mutex
+	Mux       *http.ServeMux
+	ready     readyState
+	oidcMu    sync.RWMutex
+	oidcRT    *oidcRuntime
 }
 
 func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Service, meter port.UsageMeter, ctrl *control.Service, rl port.RateLimiter) *Server {
 	s := &Server{Auth: auth, Chat: chatSvc, Catalog: catalogSvc, Meter: meter, RateLimit: rl, Mux: http.NewServeMux()}
 	s.Mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.Mux.HandleFunc("GET /readyz", s.handleReadyz)
+	s.rpmDeny = make(map[string]int)
 	s.Mux.HandleFunc("GET /v1/models", s.withAuth(s.handleModels))
 	s.Mux.HandleFunc("POST /v1/chat/completions", s.withAuth(s.handleChat))
 	s.Mux.HandleFunc("POST /v1/embeddings", s.withAuth(s.handleEmbeddings))
+	s.Mux.HandleFunc("POST /v1/images/generations", s.withAuth(s.handleImages))
 	s.mountControl(ctrl)
 	s.mountWallet()
 	s.mountOIDC()
@@ -144,9 +161,19 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 				Type: "rate_limit_exceeded", Severity: "warning", Message: "RPM exceeded",
 				TenantID: p.TenantID, KeyID: p.KeyID,
 			})
+			s.rpmDenyMu.Lock()
+			s.rpmDeny[p.KeyID]++
+			denies := s.rpmDeny[p.KeyID]
+			s.rpmDenyMu.Unlock()
+			if s.Risk != nil {
+				s.Risk.NoteRPMBurst(p.TenantID, p.KeyID, denies)
+			}
 			writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "rate limit exceeded")
 			return
 		}
+		s.rpmDenyMu.Lock()
+		s.rpmDeny[p.KeyID] = 0
+		s.rpmDenyMu.Unlock()
 		ctx := context.WithValue(r.Context(), principalKey, p)
 		next(w, r.WithContext(ctx))
 	}
@@ -212,6 +239,24 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	estimate := chat.EstimateTokens(req)
+	if s.Budget != nil && s.Budget.Enabled() && !s.Budget.Allow(p.TenantID, estimate) {
+		s.alert(entity.AlertEvent{
+			Type: "insufficient_quota", Severity: "warning", Message: "request/token budget exceeded",
+			TenantID: p.TenantID, KeyID: p.KeyID,
+		})
+		writeErr(w, http.StatusPaymentRequired, "insufficient_quota", "request or token budget exceeded")
+		return
+	}
+	if s.Safety != nil {
+		texts := make([]string, 0, len(req.Messages))
+		for _, m := range req.Messages {
+			texts = append(texts, m.Content)
+		}
+		if err := s.Safety.Check(r.Context(), p.TenantID, p.KeyID, req.Model, texts); err != nil {
+			writeErr(w, http.StatusBadRequest, "content_blocked", err.Error())
+			return
+		}
+	}
 	if s.RateLimit != nil && !s.RateLimit.ReserveTPM(p.KeyID, estimate) {
 		s.alert(entity.AlertEvent{
 			Type: "rate_limit_exceeded", Severity: "warning", Message: "TPM exceeded",
@@ -231,10 +276,16 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	metrics.ObserveChatDuration(time.Since(start).Seconds())
 	if err != nil {
 		metrics.IncChat("error")
+		if s.Risk != nil {
+			s.Risk.Observe(p.TenantID, p.KeyID, false)
+		}
 		writeDomainErr(w, err)
 		return
 	}
 	metrics.IncChat("ok")
+	if s.Risk != nil {
+		s.Risk.Observe(p.TenantID, p.KeyID, true)
+	}
 	s.settleQuota(p, reqID, estimate)
 	writeJSON(w, http.StatusOK, res.Response)
 }
@@ -281,6 +332,13 @@ func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
 	if !ok {
 		return
 	}
+	actual := rec.PromptTokens + rec.CompletionTokens
+	if actual <= 0 {
+		actual = estimate
+	}
+	if s.Budget != nil && rec.Status == "success" {
+		s.Budget.Commit(p.TenantID, actual)
+	}
 	if rec.Status == "success" && rec.SellMicro != 0 {
 		if s.Ctrl != nil && s.Ctrl.Users != nil {
 			if _, _, ok := s.Ctrl.Users.Balance(p.TenantID); ok {
@@ -293,7 +351,6 @@ func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
 		}
 		s.warnLowBalance(p)
 	}
-	actual := rec.PromptTokens + rec.CompletionTokens
 	if s.RateLimit != nil && actual > estimate {
 		s.RateLimit.AddTPM(p.KeyID, actual-estimate)
 	}

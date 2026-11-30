@@ -64,6 +64,9 @@ routing:
 
 # content_safety:
 #   enabled: false
+#   webhook_url: "http://127.0.0.1:9099/moderate"
+
+# tenants may set max_requests / max_tokens for hard budgets (B-03)
 
 
 

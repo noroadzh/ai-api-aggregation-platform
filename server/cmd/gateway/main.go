@@ -21,10 +21,13 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/balance"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/contentsafety"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metering"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metrics"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/postgres"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/quota"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/risk"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/license"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/anthropic"
@@ -82,8 +85,8 @@ func main() {
 	if cfg.Auth.ExposeVerifyToken {
 		log.Printf("WARN: auth.expose_verify_token enabled — disable in production")
 	}
-	if cfg.ContentSafety.Enabled {
-		log.Printf("WARN: content_safety.enabled — external webhook required; default hooks are no-op until configured")
+	if cfg.ContentSafety.Enabled && cfg.ContentSafety.WebhookURL == "" {
+		log.Fatalf("content_safety.enabled requires content_safety.webhook_url")
 	}
 
 	if cfg.Deployment.Mode == "private" && (cfg.License.ExpiresAt != "" || cfg.License.Mode != "") {
@@ -260,21 +263,33 @@ func main() {
 	srv.BalanceWarnMicro = cfg.Alerts.BalanceWarnMicro
 	srv.FallbackModel = cfg.Routing.FallbackModel
 	srv.Concurrent = ratelimit.NewConcurrency(cfg.RateLimit.Concurrency)
+	pickOpenAICred := func() entity.ProviderCredential {
+		_, channels := store.Snapshot()
+		cred := entity.ProviderCredential{BaseURL: "https://api.openai.com", APIKey: ""}
+		for _, ch := range channels {
+			if ch.Provider == "openai" || ch.Provider == "openai_compatible" {
+				return entity.ProviderCredential{BaseURL: ch.BaseURL, APIKey: ch.CredentialKey(0)}
+			}
+		}
+		return cred
+	}
 	srv.EmbedFn = func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error) {
 		var req openaiadapter.EmbedRequest
 		if err := json.Unmarshal(body, &req); err != nil {
 			return nil, http.StatusBadRequest, err
 		}
-		// Prefer first openai / openai_compatible channel credential from snapshot.
-		_, channels := store.Snapshot()
-		cred := entity.ProviderCredential{BaseURL: "https://api.openai.com", APIKey: ""}
-		for _, ch := range channels {
-			if ch.Provider == "openai" || ch.Provider == "openai_compatible" {
-				cred = entity.ProviderCredential{BaseURL: ch.BaseURL, APIKey: ch.CredentialKey(0)}
-				break
-			}
+		out, err := oa.Embeddings(ctx, pickOpenAICred(), req)
+		if err != nil {
+			return nil, http.StatusBadGateway, err
 		}
-		out, err := oa.Embeddings(ctx, cred, req)
+		return out, http.StatusOK, nil
+	}
+	srv.ImageFn = func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error) {
+		var req openaiadapter.ImageRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		out, err := oa.Images(ctx, pickOpenAICred(), req)
 		if err != nil {
 			return nil, http.StatusBadGateway, err
 		}
@@ -296,6 +311,12 @@ func main() {
 		log.Printf("alerts: webhook disabled")
 	}
 	srv.SetAlerter(alerter)
+	srv.Budget = quota.NewBudget(cfg.Tenants)
+	srv.Safety = contentsafety.New(cfg.ContentSafety.Enabled, cfg.ContentSafety.WebhookURL)
+	srv.Risk = risk.NewGuard(alerter)
+	if cfg.ContentSafety.Enabled {
+		log.Printf("content_safety: enabled webhook=%s", cfg.ContentSafety.WebhookURL)
+	}
 	failThresh := cfg.Alerts.CircuitFailures
 	if failThresh <= 0 {
 		failThresh = 3
