@@ -15,7 +15,7 @@
 | 里程碑 | 状态 | 说明 |
 |---|---|---|
 | 售前 / 需求 / 概设详设 / ADR | 已落地 | 见 [`docs/00-文档清单.md`](./docs/00-文档清单.md) |
-| M1 数据面 Gateway MVP | 已落地（可运行） | OpenSpec：[`openspec/changes/gateway-mvp-foundation/`](./openspec/changes/gateway-mvp-foundation/) |
+| M1 数据面 Gateway MVP | 已落地并归档 | 主规格 [`openspec/specs/`](./openspec/specs/)；归档 [`openspec/changes/archive/2026-11-30-gateway-mvp-foundation/`](./openspec/changes/archive/2026-11-30-gateway-mvp-foundation/) |
 | 企业分层（Go） | 已落地 | [ADR 0002](./docs/adr/0002-enterprise-go-layers.md) |
 | 控制台脚手架（组件化） | 已落地 | [ADR 0003](./docs/adr/0003-web-component-architecture.md)；管理 API 尚未接线 |
 | M2 控制台 / 持久化 / 完整出账 | 未做 | 控制面、PG/Redis、价目账单等 |
