@@ -11,6 +11,9 @@ import (
 type File struct {
 	ListenAddr   string        `yaml:"listen_addr"`
 	Deployment   Deployment    `yaml:"deployment"`
+	Postgres     Postgres      `yaml:"postgres"`
+	Redis        Redis         `yaml:"redis"`
+	RateLimit    RateLimit     `yaml:"rate_limit"`
 	APIKeys      []APIKeyPlain `yaml:"api_keys"`
 	ModelAliases []ModelAlias  `yaml:"model_aliases"`
 	Channels     []Channel     `yaml:"channels"`
@@ -19,6 +22,18 @@ type File struct {
 
 type Deployment struct {
 	Mode string `yaml:"mode"` // saas | private
+}
+
+type Postgres struct {
+	DSN string `yaml:"dsn"`
+}
+
+type Redis struct {
+	Addr string `yaml:"addr"`
+}
+
+type RateLimit struct {
+	RPM int `yaml:"rpm"`
 }
 
 type ConsoleUser struct {
@@ -64,6 +79,9 @@ func Load(path string) (*File, error) {
 	}
 	if f.Deployment.Mode == "" {
 		f.Deployment.Mode = "private"
+	}
+	if f.RateLimit.RPM <= 0 {
+		f.RateLimit.RPM = 120
 	}
 	for i := range f.Channels {
 		if f.Channels[i].Weight <= 0 {

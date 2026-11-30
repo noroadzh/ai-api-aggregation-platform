@@ -19,7 +19,7 @@
 | M1 数据面 Gateway MVP | 已落地并归档 | 主规格 [`openspec/specs/`](./openspec/specs/)；归档 [`openspec/changes/archive/2026-11-30-gateway-mvp-foundation/`](./openspec/changes/archive/2026-11-30-gateway-mvp-foundation/) |
 | 企业分层（Go） | 已落地 | [ADR 0002](./docs/adr/0002-enterprise-go-layers.md) |
 | 控制台 M2 + 控制面 API | P1 已接线 | 登录/渠道/别名/Keys/用量/账单调 `/api/*`；change：`openspec/changes/control-plane-console-mvp/` |
-| PG/Redis | 选型已拍；Compose+SQL 已备 | [ADR 0004](./docs/adr/0004-postgres-redis.md)；[`deploy/docker-compose.yml`](./deploy/docker-compose.yml)；**运行时尚未强制连库** |
+| PG/Redis | 可选接线 | Compose + 迁移；配置 `postgres.dsn` / `redis.addr` 后用量落库、RPM 走 Redis；见 [`docs/03-交付实施/本地依赖-Compose.md`](./docs/03-交付实施/本地依赖-Compose.md) |
 | 完整出账 / 限流 / 双形态 / 运营 | 未做 | 见 [`.cursor/plan/20261130-full-product-roadmap.md`](./.cursor/plan/20261130-full-product-roadmap.md) |
 
 **数据面已具备：** OpenAI 兼容 Chat（含最小流式）、`/v1/models`、`/healthz`、API Key 鉴权、渠道路由与 failover、OpenAI/Anthropic 适配（单测 stub）、请求级用量内存记录、控制面演示登录与 CRUD 读接口。

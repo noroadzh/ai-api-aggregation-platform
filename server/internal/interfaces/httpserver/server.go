@@ -15,7 +15,6 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/errs"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
-	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/ratelimit"
 )
 
 type Server struct {
@@ -24,13 +23,15 @@ type Server struct {
 	Catalog   *catalog.Service
 	Meter     port.UsageMeter
 	Ctrl      *control.Service
-	RateLimit *ratelimit.Memory
+	RateLimit port.RateLimiter
 	Mux       *http.ServeMux
+	ready     readyState
 }
 
-func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Service, meter port.UsageMeter, ctrl *control.Service, rl *ratelimit.Memory) *Server {
+func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Service, meter port.UsageMeter, ctrl *control.Service, rl port.RateLimiter) *Server {
 	s := &Server{Auth: auth, Chat: chatSvc, Catalog: catalogSvc, Meter: meter, RateLimit: rl, Mux: http.NewServeMux()}
 	s.Mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.Mux.HandleFunc("GET /readyz", s.handleReadyz)
 	s.Mux.HandleFunc("GET /v1/models", s.withAuth(s.handleModels))
 	s.Mux.HandleFunc("POST /v1/chat/completions", s.withAuth(s.handleChat))
 	s.mountControl(ctrl)
@@ -39,7 +40,41 @@ func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Ser
 
 func (s *Server) Handler() http.Handler { return s.Mux }
 
+// ReadyChecks are optional dependency probes for /readyz.
+type ReadyChecks struct {
+	PingPostgres func(context.Context) error
+	PingRedis    func(context.Context) error
+}
+
+func (s *Server) SetReadyChecks(c ReadyChecks) {
+	s.ready = readyState{PingPostgres: c.PingPostgres, PingRedis: c.PingRedis}
+}
+
+type readyState struct {
+	PingPostgres func(context.Context) error
+	PingRedis    func(context.Context) error
+}
+
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok"))
+}
+
+func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	if s.ready.PingPostgres != nil {
+		if err := s.ready.PingPostgres(ctx); err != nil {
+			writeErr(w, http.StatusServiceUnavailable, "not_ready", "postgres unavailable")
+			return
+		}
+	}
+	if s.ready.PingRedis != nil {
+		if err := s.ready.PingRedis(ctx); err != nil {
+			writeErr(w, http.StatusServiceUnavailable, "not_ready", "redis unavailable")
+			return
+		}
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
 }

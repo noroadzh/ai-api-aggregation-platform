@@ -3,6 +3,14 @@ listen_addr: ":8080"
 deployment:
   mode: private # saas | private (ADR 0001); SaaS hard isolation lands in P5
 
+# Optional persistence (ADR 0004). Omit to keep in-memory meter/limiter.
+# postgres:
+#   dsn: "postgres://aigw:aigw_dev_change_me@127.0.0.1:5432/aigw?sslmode=disable"
+# redis:
+#   addr: "127.0.0.1:6379"
+rate_limit:
+  rpm: 120
+
 # Console demo users (control plane). Replace in real deployments.
 console_users:
   - username: admin

@@ -16,7 +16,7 @@ export default defineConfig({
     proxy: {
       '/v1': 'http://127.0.0.1:8080',
       '/healthz': 'http://127.0.0.1:8080',
-      '/readyz': 'http://127.0.0.1:8080',
+      '/readyz': 'http://127.0.0.1:8080', // used when PG/Redis configured
       '/api': 'http://127.0.0.1:8080',
     },
   },

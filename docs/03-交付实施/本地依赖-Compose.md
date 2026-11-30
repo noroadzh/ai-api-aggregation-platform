@@ -1,25 +1,47 @@
 # 本地依赖：PostgreSQL + Redis
 
-依据 [ADR 0004](../adr/0004-postgres-redis.md)。
+依据 [ADR 0004](../adr/0004-postgres-redis.md) 与 OpenSpec `persistence-postgres-redis`。
 
-## 启动
+## 启动依赖
 
 ```bash
 cd deploy
 docker compose up -d
 ```
 
-默认：
-
 | 服务 | 地址 | 凭据 |
 |---|---|---|
 | Postgres | `localhost:5432` | `aigw` / `aigw_dev_change_me`，库 `aigw` |
 | Redis | `localhost:6379` | 无密码 |
 
-初始化 SQL：[`server/migrations/001_init.sql`](../../server/migrations/001_init.sql)（Compose 首次启动挂载执行）。
+`server/migrations/001_init.sql` 在 Compose 首次初始化时挂载执行；Gateway 启动时若配置了 DSN 会再执行一次（`IF NOT EXISTS` 幂等）。
 
-## 现状
+## 启用 Gateway 持久化
 
-Gateway **尚未**强制连接 PG/Redis（控制面仍为进程内存）。下一片 OpenSpec `persistence-postgres-redis` 将接线。
+编辑 `server/configs/gateway.local.yaml`（勿提交密钥）：
 
-生产密钥与密码务必替换；勿提交真实 `.env`。
+```yaml
+listen_addr: ":8080"
+deployment:
+  mode: private
+postgres:
+  dsn: "postgres://aigw:aigw_dev_change_me@127.0.0.1:5432/aigw?sslmode=disable"
+redis:
+  addr: "127.0.0.1:6379"
+rate_limit:
+  rpm: 120
+# …其余 api_keys / channels 同 example
+```
+
+```bash
+cd server
+go run ./cmd/gateway -config configs/gateway.local.yaml -migrations migrations
+curl -s http://127.0.0.1:8080/readyz   # 依赖就绪 → ok
+```
+
+未配置 `postgres.dsn` / `redis.addr` 时：用量与限流仍为内存；`/readyz` 直接 200。
+
+## 现状边界
+
+- **已接线：** usage → PG；RPM 限流 → Redis（或内存）；`/readyz`
+- **仍内存：** 控制面会话、渠道、Key 元数据（下一 change 再迁库）
