@@ -6,6 +6,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/catalog"
@@ -29,6 +30,7 @@ import (
 func main() {
 	cfgPath := flag.String("config", "configs/gateway.example.yaml", "path to gateway config YAML")
 	migrationsDir := flag.String("migrations", "migrations", "path to SQL migrations directory")
+	webDist := flag.String("web", "", "path to web/dist (console). Empty = auto-detect")
 	flag.Parse()
 
 	cfg, err := conf.Load(*cfgPath)
@@ -48,10 +50,10 @@ func main() {
 	router.Replace(aliases, channels)
 
 	var (
-		db     *sql.DB
-		meter  port.UsageMeter
-		rl     port.RateLimiter
-		ready  httpserver.ReadyChecks
+		db    *sql.DB
+		meter port.UsageMeter
+		rl    port.RateLimiter
+		ready httpserver.ReadyChecks
 	)
 
 	if cfg.Postgres.DSN != "" {
@@ -91,6 +93,14 @@ func main() {
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)
 	srv.SetReadyChecks(ready)
 
+	dist := resolveWebDist(*webDist)
+	srv.MountConsole(dist)
+	if dist != "" {
+		log.Printf("console static: %s", dist)
+	} else {
+		log.Printf("console static: not found (build web/ or pass -web); GET / will show setup hints")
+	}
+
 	log.Printf("gateway listening on %s", cfg.ListenAddr)
 	if err := http.ListenAndServe(cfg.ListenAddr, srv.Handler()); err != nil {
 		log.Fatal(err)
@@ -99,4 +109,27 @@ func main() {
 
 func aliasList(in []entity.ModelAlias) []entity.ModelAlias {
 	return append([]entity.ModelAlias(nil), in...)
+}
+
+func resolveWebDist(explicit string) string {
+	candidates := []string{}
+	if explicit != "" {
+		candidates = append(candidates, explicit)
+	}
+	candidates = append(candidates,
+		filepath.Join("..", "web", "dist"),
+		filepath.Join("web", "dist"),
+		"dist",
+	)
+	for _, c := range candidates {
+		index := filepath.Join(c, "index.html")
+		if st, err := os.Stat(index); err == nil && !st.IsDir() {
+			abs, err := filepath.Abs(c)
+			if err == nil {
+				return abs
+			}
+			return c
+		}
+	}
+	return ""
 }

@@ -18,9 +18,10 @@ internal/infrastructure     配置、鉴权、路由、上游 Provider、计量
 
 ```bash
 export PATH="$HOME/.local/go/bin:$PATH"
-cd server
+cd ../web && npm run build && cd ../server
 go test ./...
-go run ./cmd/gateway -config configs/gateway.example.yaml
+go run ./cmd/gateway -config configs/gateway.example.yaml -web ../web/dist
+# 控制台：http://127.0.0.1:8080/ （需先 build web；也可用 npm run dev 走 :5173）
 ```
 
 **写权限：** `golang-senior`（仅 `server/**`）。

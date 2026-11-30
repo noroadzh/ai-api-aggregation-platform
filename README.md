@@ -59,7 +59,13 @@
 - Go（建议 1.22+；本机可用 `~/.local/go`）
 - Node.js 20+（前端）
 
-### 1. 启动 Gateway
+### 1. 启动 Gateway（含控制台）
+
+先构建前端静态资源（否则打开 `http://127.0.0.1:8080/` 只会看到搭建提示页，旧进程则是裸 404）：
+
+```bash
+cd web && npm install && npm run build && cd ..
+```
 
 ```bash
 export PATH="$HOME/.local/go/bin:$PATH"   # 若 Go 装在用户目录
@@ -67,9 +73,11 @@ cd server
 cp configs/gateway.example.yaml configs/gateway.local.yaml   # 本地改密钥，勿提交
 # 编辑 gateway.local.yaml：替换 demo API Key 与上游 api_key
 go test ./...
-go run ./cmd/gateway -config configs/gateway.local.yaml
-# 默认监听 :8080
+go run ./cmd/gateway -config configs/gateway.local.yaml -web ../web/dist
+# 默认监听 :8080 —— 浏览器打开 http://127.0.0.1:8080/ 即控制台
 ```
+
+开发态也可用 `cd web && npm run dev`（:5173，API 代理到 :8080）；**不要只开 Gateway 却把前端路由当成 API 路径访问。**
 
 示例请求（示例配置中的 demo Key）：
 
