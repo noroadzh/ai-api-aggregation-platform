@@ -19,33 +19,38 @@ func (s *Server) mountControl(ctrl *control.Service) {
 	s.mountAuth()
 	s.Mux.HandleFunc("POST /api/admin/login", s.handleAdminLogin)
 	s.Mux.HandleFunc("POST /api/tenant/login", s.handleTenantLogin)
-	s.Mux.HandleFunc("GET /api/admin/channels", s.withSession(entity.RoleAdmin, s.handleListChannels))
-	s.Mux.HandleFunc("POST /api/admin/channels", s.withSession(entity.RoleAdmin, s.handleUpsertChannel))
-	s.Mux.HandleFunc("PUT /api/admin/channels/{id}", s.withSession(entity.RoleAdmin, s.handlePutChannel))
-	s.Mux.HandleFunc("PATCH /api/admin/channels/{id}", s.withSession(entity.RoleAdmin, s.handlePatchChannel))
-	s.Mux.HandleFunc("DELETE /api/admin/channels/{id}", s.withSession(entity.RoleAdmin, s.handleDeleteChannel))
-	s.Mux.HandleFunc("GET /api/admin/model-aliases", s.withSession(entity.RoleAdmin, s.handleListAliases))
-	s.Mux.HandleFunc("POST /api/admin/model-aliases", s.withSession(entity.RoleAdmin, s.handleUpsertAlias))
-	s.Mux.HandleFunc("PUT /api/admin/model-aliases/{alias}", s.withSession(entity.RoleAdmin, s.handlePutAlias))
-	s.Mux.HandleFunc("DELETE /api/admin/model-aliases/{alias}", s.withSession(entity.RoleAdmin, s.handleDeleteAlias))
+	s.Mux.HandleFunc("GET /api/admin/channels", s.withRoles(staffRead, s.handleListChannels))
+	s.Mux.HandleFunc("POST /api/admin/channels", s.withRoles(staffWrite, s.handleUpsertChannel))
+	s.Mux.HandleFunc("PUT /api/admin/channels/{id}", s.withRoles(staffWrite, s.handlePutChannel))
+	s.Mux.HandleFunc("PATCH /api/admin/channels/{id}", s.withRoles(staffWrite, s.handlePatchChannel))
+	s.Mux.HandleFunc("DELETE /api/admin/channels/{id}", s.withRoles(staffWrite, s.handleDeleteChannel))
+	s.Mux.HandleFunc("GET /api/admin/model-aliases", s.withRoles(staffRead, s.handleListAliases))
+	s.Mux.HandleFunc("POST /api/admin/model-aliases", s.withRoles(staffWrite, s.handleUpsertAlias))
+	s.Mux.HandleFunc("PUT /api/admin/model-aliases/{alias}", s.withRoles(staffWrite, s.handlePutAlias))
+	s.Mux.HandleFunc("DELETE /api/admin/model-aliases/{alias}", s.withRoles(staffWrite, s.handleDeleteAlias))
 	s.Mux.HandleFunc("GET /api/tenant/keys", s.withSession(entity.RoleUser, s.handleListKeys))
 	s.Mux.HandleFunc("POST /api/tenant/keys", s.withSession(entity.RoleUser, s.handleCreateKey))
 	s.Mux.HandleFunc("POST /api/tenant/keys/{id}/revoke", s.withSession(entity.RoleUser, s.handleRevokeKey))
 	s.Mux.HandleFunc("GET /api/tenant/usage", s.withSession(entity.RoleUser, s.handleTenantUsage))
-	s.Mux.HandleFunc("GET /api/admin/usage", s.withSession(entity.RoleAdmin, s.handleAdminUsage))
+	s.Mux.HandleFunc("GET /api/admin/usage", s.withRoles(staffRead, s.handleAdminUsage))
 	s.Mux.HandleFunc("GET /api/tenant/invoices", s.withSession(entity.RoleUser, s.handleInvoices))
 	s.Mux.HandleFunc("POST /api/tenant/invoices/rebuild", s.withSession(entity.RoleUser, s.handleRebuildInvoice))
 	s.Mux.HandleFunc("GET /api/tenant/balance", s.withSession(entity.RoleUser, s.handleTenantBalance))
-	s.Mux.HandleFunc("GET /api/admin/price-books", s.withSession(entity.RoleAdmin, s.handlePriceBooks))
-	s.Mux.HandleFunc("GET /api/admin/deployment", s.withSession(entity.RoleAdmin, s.handleDeployment))
-	s.Mux.HandleFunc("GET /api/admin/audit-logs", s.withSession(entity.RoleAdmin, s.handleAuditLogs))
-	s.Mux.HandleFunc("GET /api/admin/exports/usage.csv", s.withSession(entity.RoleAdmin, s.handleAdminUsageExport))
+	s.Mux.HandleFunc("GET /api/admin/price-books", s.withRoles(staffRead, s.handlePriceBooks))
+	s.Mux.HandleFunc("GET /api/admin/deployment", s.withRoles(staffRead, s.handleDeployment))
+	s.Mux.HandleFunc("GET /api/admin/audit-logs", s.withRoles(staffRead, s.handleAuditLogs))
+	s.Mux.HandleFunc("GET /api/admin/exports/usage.csv", s.withRoles(staffRead, s.handleAdminUsageExport))
+	s.Mux.HandleFunc("GET /api/admin/exports/settlement.csv", s.withRoles(staffRead, s.handleSettlementExport))
 	s.Mux.HandleFunc("GET /api/tenant/exports/usage.csv", s.withSession(entity.RoleUser, s.handleTenantUsageExport))
 }
 
 const sessionCtxKey ctxKey = 2
 
 func (s *Server) withSession(role entity.ConsoleRole, next http.HandlerFunc) http.HandlerFunc {
+	return s.withRoles([]entity.ConsoleRole{role}, next)
+}
+
+func (s *Server) withRoles(roles []entity.ConsoleRole, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := bearerToken(r.Header.Get("Authorization"))
 		if tok == "" || s.Ctrl == nil {
@@ -53,14 +58,30 @@ func (s *Server) withSession(role entity.ConsoleRole, next http.HandlerFunc) htt
 			return
 		}
 		sess, ok := s.Ctrl.Session(tok)
-		if !ok || sess.Role != role {
+		if !ok {
 			writeErr(w, http.StatusUnauthorized, "invalid_session", "invalid session")
+			return
+		}
+		allowed := false
+		for _, role := range roles {
+			if sess.Role == role {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			writeErr(w, http.StatusForbidden, "forbidden", "insufficient role")
 			return
 		}
 		ctx := context.WithValue(r.Context(), sessionCtxKey, sess)
 		next(w, r.WithContext(ctx))
 	}
 }
+
+var (
+	staffRead  = []entity.ConsoleRole{entity.RoleAdmin, entity.RoleOperator, entity.RoleReadonly}
+	staffWrite = []entity.ConsoleRole{entity.RoleAdmin, entity.RoleOperator}
+)
 
 func sessionFrom(ctx context.Context) entity.Session {
 	s, _ := ctx.Value(sessionCtxKey).(entity.Session)

@@ -61,7 +61,7 @@ price_book:
 console_users:
   - username: admin
     password: admin-demo
-    role: operator
+    role: admin
     tenant_id: platform
   - username: tenant
     password: tenant-demo

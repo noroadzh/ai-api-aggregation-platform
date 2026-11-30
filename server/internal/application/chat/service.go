@@ -58,6 +58,7 @@ func (s *Service) price(rec *entity.UsageRecord) {
 		rec.Currency = item.Currency
 		if rec.Status == "success" {
 			rec.SellMicro = policy.SellMicro(rec.PromptTokens, rec.CompletionTokens, item)
+			rec.CostMicro = policy.CostMicro(rec.PromptTokens, rec.CompletionTokens, item)
 		}
 		billing := "USD"
 		if s.TenantCurrency != nil {

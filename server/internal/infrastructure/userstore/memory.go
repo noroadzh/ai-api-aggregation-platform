@@ -84,8 +84,12 @@ func NewMemory(cfg *conf.File) *Memory {
 
 func normalizeRole(role string) entity.UserRole {
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "admin", "operator":
+	case "admin":
 		return entity.UserRoleAdmin
+	case "operator":
+		return entity.UserRoleOperator
+	case "readonly":
+		return entity.UserRoleReadonly
 	case "user", "tenant":
 		return entity.UserRoleUser
 	default:
@@ -290,8 +294,13 @@ func (m *Memory) IssueSession(u entity.User) (entity.Session, error) {
 		return entity.Session{}, err
 	}
 	role := entity.RoleUser
-	if u.Role == entity.UserRoleAdmin {
+	switch u.Role {
+	case entity.UserRoleAdmin:
 		role = entity.RoleAdmin
+	case entity.UserRoleOperator:
+		role = entity.RoleOperator
+	case entity.UserRoleReadonly:
+		role = entity.RoleReadonly
 	}
 	sess := entity.Session{
 		Token: tok, Role: role, TenantID: u.TenantID, Username: u.Username,

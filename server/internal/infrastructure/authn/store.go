@@ -31,9 +31,27 @@ func NewStore(keys []conf.APIKeyPlain) *Store {
 		if k.Key == "" {
 			continue
 		}
-		s.Register(k.ID, k.TenantID, k.Key, k.Prefix)
+		s.RegisterFull(k)
 	}
 	return s
+}
+
+func (s *Store) RegisterFull(k conf.APIKeyPlain) {
+	p := entity.Principal{
+		KeyID: k.ID, TenantID: k.TenantID, Prefix: k.Prefix,
+		ProjectID: k.ProjectID, AllowedModels: append([]string(nil), k.AllowedModels...),
+		AllowedIPs: append([]string(nil), k.AllowedIPs...),
+	}
+	if k.ExpiresAt != "" {
+		if t, err := time.Parse(time.RFC3339, k.ExpiresAt); err == nil {
+			p.ExpiresAt = t
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := HashKey(k.Key)
+	s.byHash[h] = p
+	s.byID[k.ID] = h
 }
 
 func HashKey(plain string) string {
@@ -127,5 +145,35 @@ func (s *Store) AuthenticateBearer(header string) (entity.Principal, error) {
 	if !ok {
 		return entity.Principal{}, errs.ErrInvalidAPIKey
 	}
+	if !p.ExpiresAt.IsZero() && time.Now().After(p.ExpiresAt) {
+		return entity.Principal{}, errs.ErrInvalidAPIKey
+	}
 	return p, nil
+}
+
+// AllowModel returns false when the key has an allow-list that excludes model.
+func AllowModel(p entity.Principal, model string) bool {
+	if len(p.AllowedModels) == 0 {
+		return true
+	}
+	for _, m := range p.AllowedModels {
+		if m == model {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowIP returns false when the key has an IP allow-list that excludes ip.
+func AllowIP(p entity.Principal, ip string) bool {
+	if len(p.AllowedIPs) == 0 {
+		return true
+	}
+	ip = strings.TrimSpace(ip)
+	for _, a := range p.AllowedIPs {
+		if a == ip || a == "*" {
+			return true
+		}
+	}
+	return false
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"flag"
 	"log"
 	"net/http"
@@ -24,8 +25,12 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metering"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metrics"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/postgres"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/license"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/anthropic"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/azure"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/bedrock"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/gemini"
 	openaiadapter "github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/openai"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/ratelimit"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/reqlog"
@@ -77,9 +82,34 @@ func main() {
 	if cfg.Auth.ExposeVerifyToken {
 		log.Printf("WARN: auth.expose_verify_token enabled — disable in production")
 	}
+	if cfg.ContentSafety.Enabled {
+		log.Printf("WARN: content_safety.enabled — external webhook required; default hooks are no-op until configured")
+	}
+
+	if cfg.Deployment.Mode == "private" && (cfg.License.ExpiresAt != "" || cfg.License.Mode != "") {
+		info := license.Info{
+			Mode: cfg.License.Mode, InstanceID: cfg.License.InstanceID,
+			MaxNodes: cfg.License.MaxNodes, VolumeTokenYear: cfg.License.VolumeTokenYear,
+		}
+		if cfg.License.ExpiresAt != "" {
+			t, err := time.Parse(time.RFC3339, cfg.License.ExpiresAt)
+			if err != nil {
+				log.Fatalf("license.expires_at: %v", err)
+			}
+			info.ExpiresAt = t
+		}
+		if err := info.Valid(time.Now().UTC()); err != nil {
+			log.Fatalf("license: %v", err)
+		}
+		if info.ExpiringSoon(time.Now().UTC(), 30*24*time.Hour) {
+			log.Printf("WARN: license expires soon at %s", info.ExpiresAt.Format(time.RFC3339))
+		}
+		log.Printf("license: mode=%s instance=%s ok", info.Mode, info.InstanceID)
+	}
 
 	auth := authn.NewStore(cfg.APIKeys)
 	router := routing.New(cfg.DomainAliases(), cfg.DomainChannels(), nil)
+	router.SetStrategy(cfg.Routing.Strategy)
 
 	var store *controlstore.Memory
 	store = controlstore.NewMemory(cfg, auth, func() {
@@ -174,7 +204,15 @@ func main() {
 	health := routing.NewHealth(cfg.Alerts.CircuitFailures, time.Duration(cfg.Alerts.CircuitCooldownS)*time.Second)
 	router.SetHealth(health)
 
-	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient), anthropic.New(http.DefaultClient))
+	oa := openaiadapter.New(http.DefaultClient)
+	reg := provider.NewRegistry(
+		oa,
+		openaiadapter.NewCompat(oa),
+		anthropic.New(http.DefaultClient),
+		azure.New(http.DefaultClient),
+		gemini.New(http.DefaultClient),
+		bedrock.New(http.DefaultClient),
+	)
 	prices := cfg.DomainPriceBook()
 	chatSvc := chat.New(router, reg, meter, prices)
 	chatSvc.SetFX(cfg.DomainFXRates())
@@ -220,6 +258,28 @@ func main() {
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)
 	srv.ExposeVerifyToken = cfg.Auth.ExposeVerifyToken
 	srv.BalanceWarnMicro = cfg.Alerts.BalanceWarnMicro
+	srv.FallbackModel = cfg.Routing.FallbackModel
+	srv.Concurrent = ratelimit.NewConcurrency(cfg.RateLimit.Concurrency)
+	srv.EmbedFn = func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error) {
+		var req openaiadapter.EmbedRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		// Prefer first openai / openai_compatible channel credential from snapshot.
+		_, channels := store.Snapshot()
+		cred := entity.ProviderCredential{BaseURL: "https://api.openai.com", APIKey: ""}
+		for _, ch := range channels {
+			if ch.Provider == "openai" || ch.Provider == "openai_compatible" {
+				cred = entity.ProviderCredential{BaseURL: ch.BaseURL, APIKey: ch.CredentialKey(0)}
+				break
+			}
+		}
+		out, err := oa.Embeddings(ctx, cred, req)
+		if err != nil {
+			return nil, http.StatusBadGateway, err
+		}
+		return out, http.StatusOK, nil
+	}
 	srv.SetBalance(bal)
 	srv.SetAudit(audit.NewMemory())
 	srv.SetWallet(wallets)

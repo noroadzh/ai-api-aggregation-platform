@@ -41,7 +41,7 @@ func buildWithControlCfg(t *testing.T, cfg *conf.File) *httptest.Server {
 	}
 	if len(cfg.ConsoleUsers) == 0 {
 		cfg.ConsoleUsers = []conf.ConsoleUser{
-			{Username: "admin", Password: "admin-demo", Role: "operator", TenantID: "platform"},
+			{Username: "admin", Password: "admin-demo", Role: "admin", TenantID: "platform"},
 			{Username: "tenant", Password: "tenant-demo", Role: "tenant", TenantID: "t1"},
 		}
 	}
@@ -69,7 +69,7 @@ func buildWithControl(t *testing.T) *httptest.Server {
 		ModelAliases: []conf.ModelAlias{{Alias: "gpt-demo", Channels: []string{"c1"}}},
 		Channels:     []conf.Channel{{ID: "c1", Provider: "openai", BaseURL: "http://x", APIKey: "up", Weight: 1, Priority: 1, Enabled: true}},
 		ConsoleUsers: []conf.ConsoleUser{
-			{Username: "admin", Password: "admin-demo", Role: "operator", TenantID: "platform"},
+			{Username: "admin", Password: "admin-demo", Role: "admin", TenantID: "platform"},
 			{Username: "tenant", Password: "tenant-demo", Role: "tenant", TenantID: "t1"},
 		},
 	})
@@ -266,7 +266,7 @@ func TestAdminDeploymentMode(t *testing.T) {
 	ts := buildWithControlCfg(t, &conf.File{
 		Deployment:   conf.Deployment{Mode: "saas"},
 		APIKeys:      []conf.APIKeyPlain{{ID: "k1", TenantID: "t1", Key: "sk-test", Prefix: "sk-te"}},
-		ConsoleUsers: []conf.ConsoleUser{{Username: "admin", Password: "admin-demo", Role: "operator", TenantID: "platform"}},
+		ConsoleUsers: []conf.ConsoleUser{{Username: "admin", Password: "admin-demo", Role: "admin", TenantID: "platform"}},
 	})
 	defer ts.Close()
 

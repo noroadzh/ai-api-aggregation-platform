@@ -26,6 +26,7 @@
 | 用户落 PG（可选） | 已做 | 配置 `postgres.dsn` 后用户写穿 PG（迁移含 `002_users_extend`）；无 DSN 仍内存 |
 | 渠道 / 模型别名 CRUD | 已做 | 控制台可创建/编辑/删除；密钥列表不回显；变更刷新路由 |
 | P9–P15 | 已做 MVP | 钱包充值码、Key/账单/渠道密文可选落库、`/metrics`、连续失败告警、邮箱验证 + OIDC 入口 |
+| PRD 补齐 | 已做 MVP | 多上游适配、Embeddings、评分路由/并发/降级、RBAC、Key 约束、许可校验、结算 CSV、OpenAPI |
 
 **数据面已具备：** Chat（含流式）、`/v1/models`、`/healthz`、`/metrics`、API Key、路由 failover、用量与控制面 CRUD/钱包。
 

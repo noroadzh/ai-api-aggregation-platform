@@ -39,27 +39,39 @@ func (s *Service) LoginUnified(username, password string) (entity.Session, entit
 
 func (s *Service) Login(username, password string, role entity.ConsoleRole) (entity.Session, error) {
 	if s.Users != nil {
-		sess, u, err := s.LoginUnified(username, password)
+		sess, _, err := s.LoginUnified(username, password)
 		if err != nil {
 			return entity.Session{}, err
 		}
 		want := role
-		if want == entity.RoleOperator {
-			want = entity.RoleAdmin
-		}
 		if want == entity.RoleTenant {
 			want = entity.RoleUser
 		}
-		got := entity.RoleUser
-		if u.Role == entity.UserRoleAdmin {
-			got = entity.RoleAdmin
-		}
-		if got != want {
+		if !roleAllowed(sess.Role, want) {
 			return entity.Session{}, fmt.Errorf("invalid_credentials")
 		}
 		return sess, nil
 	}
+	if role == entity.RoleAdmin {
+		for _, r := range []entity.ConsoleRole{entity.RoleAdmin, entity.RoleOperator, entity.RoleReadonly} {
+			if sess, err := s.Store.Login(username, password, r); err == nil {
+				return sess, nil
+			}
+		}
+		return entity.Session{}, fmt.Errorf("invalid_credentials")
+	}
 	return s.Store.Login(username, password, role)
+}
+
+func roleAllowed(got, want entity.ConsoleRole) bool {
+	if got == want {
+		return true
+	}
+	// /api/admin/login accepts any staff role.
+	if want == entity.RoleAdmin {
+		return got == entity.RoleAdmin || got == entity.RoleOperator || got == entity.RoleReadonly
+	}
+	return false
 }
 
 func (s *Service) Session(token string) (entity.Session, bool) {

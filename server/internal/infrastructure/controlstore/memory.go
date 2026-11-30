@@ -102,8 +102,12 @@ func NewMemory(cfg *conf.File, keysAuth *authn.Store, onChange func()) *Memory {
 
 func normalizeConsoleRole(role string) entity.ConsoleRole {
 	switch role {
-	case "admin", "operator":
+	case "admin":
 		return entity.RoleAdmin
+	case "operator":
+		return entity.RoleOperator
+	case "readonly":
+		return entity.RoleReadonly
 	case "user", "tenant":
 		return entity.RoleUser
 	default:

@@ -25,9 +25,12 @@ type File struct {
 	PriceBook    PriceBook     `yaml:"price_book"`
 	FXRates      []FXRate      `yaml:"fx_rates"`
 	Tenants      []Tenant      `yaml:"tenants"`
-	Alerts       Alerts        `yaml:"alerts"`
-	Secrets      Secrets       `yaml:"secrets"`
-	Logging      Logging       `yaml:"logging"`
+	Alerts        Alerts        `yaml:"alerts"`
+	Secrets       Secrets       `yaml:"secrets"`
+	Logging       Logging       `yaml:"logging"`
+	License       License       `yaml:"license"`
+	ContentSafety ContentSafety `yaml:"content_safety"`
+	Routing       Routing       `yaml:"routing"`
 }
 
 type Logging struct {
@@ -90,10 +93,12 @@ type PriceBook struct {
 }
 
 type PriceItem struct {
-	Model                string `yaml:"model"`
-	Currency             string `yaml:"currency"`
-	PromptMicroPer1K     int64  `yaml:"prompt_micro_per_1k"`
-	CompletionMicroPer1K int64  `yaml:"completion_micro_per_1k"`
+	Model                    string `yaml:"model"`
+	Currency                 string `yaml:"currency"`
+	PromptMicroPer1K         int64  `yaml:"prompt_micro_per_1k"`
+	CompletionMicroPer1K     int64  `yaml:"completion_micro_per_1k"`
+	CostPromptMicroPer1K     int64  `yaml:"cost_prompt_micro_per_1k"`
+	CostCompletionMicroPer1K int64  `yaml:"cost_completion_micro_per_1k"`
 }
 
 type Deployment struct {
@@ -109,14 +114,37 @@ type Redis struct {
 }
 
 type RateLimit struct {
-	RPM int `yaml:"rpm"`
-	TPM int `yaml:"tpm"`
+	RPM         int `yaml:"rpm"`
+	TPM         int `yaml:"tpm"`
+	Concurrency int `yaml:"concurrency"` // max in-flight per key (R-06)
 }
 
 type Tenant struct {
-	ID           string `yaml:"id"`
-	BalanceMicro int64  `yaml:"balance_micro"`
-	Currency     string `yaml:"currency"`
+	ID              string `yaml:"id"`
+	BalanceMicro    int64  `yaml:"balance_micro"`
+	Currency        string `yaml:"currency"`
+	MaxRequests     int64  `yaml:"max_requests"`      // 0 = unlimited (B-03)
+	MaxTokens       int64  `yaml:"max_tokens"`        // 0 = unlimited
+	RequestsUsed    int64  `yaml:"-"`                 // runtime; not from yaml seed long-term
+	TokensUsed      int64  `yaml:"-"`
+}
+
+type License struct {
+	Mode            string `yaml:"mode"` // instance | node | volume
+	InstanceID      string `yaml:"instance_id"`
+	MaxNodes        int    `yaml:"max_nodes"`
+	VolumeTokenYear int64  `yaml:"volume_token_year"`
+	ExpiresAt       string `yaml:"expires_at"` // RFC3339
+}
+
+type ContentSafety struct {
+	Enabled    bool   `yaml:"enabled"`
+	WebhookURL string `yaml:"webhook_url"`
+}
+
+type Routing struct {
+	Strategy     string `yaml:"strategy"`      // weight | cost | stability | hybrid
+	FallbackModel string `yaml:"fallback_model"` // R-07 overload degrade
 }
 
 type ConsoleUser struct {
@@ -127,10 +155,14 @@ type ConsoleUser struct {
 }
 
 type APIKeyPlain struct {
-	ID       string `yaml:"id"`
-	TenantID string `yaml:"tenant_id"`
-	Key      string `yaml:"key"`
-	Prefix   string `yaml:"prefix"`
+	ID            string   `yaml:"id"`
+	TenantID      string   `yaml:"tenant_id"`
+	Key           string   `yaml:"key"`
+	Prefix        string   `yaml:"prefix"`
+	ProjectID     string   `yaml:"project_id"`
+	AllowedModels []string `yaml:"allowed_models"`
+	AllowedIPs    []string `yaml:"allowed_ips"`
+	ExpiresAt     string   `yaml:"expires_at"` // RFC3339
 }
 
 type ModelAlias struct {
@@ -139,14 +171,17 @@ type ModelAlias struct {
 }
 
 type Channel struct {
-	ID       string   `yaml:"id"`
-	Provider string   `yaml:"provider"`
-	BaseURL  string   `yaml:"base_url"`
-	APIKey   string   `yaml:"api_key"`
-	APIKeys  []string `yaml:"api_keys"`
-	Weight   int      `yaml:"weight"`
-	Priority int      `yaml:"priority"`
-	Enabled  bool     `yaml:"enabled"`
+	ID                       string   `yaml:"id"`
+	Provider                 string   `yaml:"provider"`
+	BaseURL                  string   `yaml:"base_url"`
+	APIKey                   string   `yaml:"api_key"`
+	APIKeys                  []string `yaml:"api_keys"`
+	Weight                   int      `yaml:"weight"`
+	Priority                 int      `yaml:"priority"`
+	Enabled                  bool     `yaml:"enabled"`
+	Group                    string   `yaml:"group"`
+	CostPromptMicroPer1K     int64    `yaml:"cost_prompt_micro_per_1k"`
+	CostCompletionMicroPer1K int64    `yaml:"cost_completion_micro_per_1k"`
 }
 
 func Load(path string) (*File, error) {
@@ -235,7 +270,8 @@ func (f *File) DomainChannels() []entity.Channel {
 		keys := append([]string(nil), c.APIKeys...)
 		out = append(out, entity.Channel{
 			ID: c.ID, Provider: c.Provider, BaseURL: c.BaseURL, APIKey: c.APIKey, APIKeys: keys,
-			Weight: c.Weight, Priority: c.Priority, Enabled: c.Enabled,
+			Weight: c.Weight, Priority: c.Priority, Enabled: c.Enabled, Group: c.Group,
+			CostPromptMicroPer1K: c.CostPromptMicroPer1K, CostCompletionMicroPer1K: c.CostCompletionMicroPer1K,
 		})
 	}
 	return out
@@ -295,6 +331,7 @@ func (f *File) DomainPriceBook() entity.PriceBook {
 		items = append(items, entity.PriceItem{
 			ModelAlias: it.Model, Currency: cur,
 			PromptMicroPer1K: it.PromptMicroPer1K, CompletionMicroPer1K: it.CompletionMicroPer1K,
+			CostPromptMicroPer1K: it.CostPromptMicroPer1K, CostCompletionMicroPer1K: it.CostCompletionMicroPer1K,
 		})
 	}
 	return entity.PriceBook{ID: id, Version: ver, Items: items}

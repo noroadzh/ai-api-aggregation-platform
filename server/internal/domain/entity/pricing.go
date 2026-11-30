@@ -1,10 +1,12 @@
 package entity
 
 type PriceItem struct {
-	ModelAlias           string `json:"model_alias"`
-	Currency             string `json:"currency"`
-	PromptMicroPer1K     int64  `json:"prompt_micro_per_1k"`
-	CompletionMicroPer1K int64  `json:"completion_micro_per_1k"`
+	ModelAlias               string `json:"model_alias"`
+	Currency                 string `json:"currency"`
+	PromptMicroPer1K         int64  `json:"prompt_micro_per_1k"`
+	CompletionMicroPer1K     int64  `json:"completion_micro_per_1k"`
+	CostPromptMicroPer1K     int64  `json:"cost_prompt_micro_per_1k,omitempty"`
+	CostCompletionMicroPer1K int64  `json:"cost_completion_micro_per_1k,omitempty"`
 }
 
 type PriceBook struct {

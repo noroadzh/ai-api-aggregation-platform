@@ -106,7 +106,9 @@ FROM users`)
 			return fmt.Errorf("scan user: %w", err)
 		}
 		rec.Role = entity.UserRole(strings.ToLower(role))
-		if rec.Role != entity.UserRoleAdmin && rec.Role != entity.UserRoleUser {
+		switch rec.Role {
+		case entity.UserRoleAdmin, entity.UserRoleOperator, entity.UserRoleReadonly, entity.UserRoleUser:
+		default:
 			continue
 		}
 		rec.CreatedAt = created.UTC().Format(time.RFC3339)

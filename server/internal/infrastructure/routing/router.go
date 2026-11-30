@@ -15,6 +15,7 @@ type Router struct {
 	channels map[string]entity.Channel
 	rand     *rand.Rand
 	health   *Health
+	strategy string // weight | cost | stability | hybrid
 }
 
 func New(aliases []entity.ModelAlias, channels []entity.Channel, r *rand.Rand) *Router {
@@ -33,6 +34,15 @@ func New(aliases []entity.ModelAlias, channels []entity.Channel, r *rand.Rand) *
 }
 
 func (r *Router) SetHealth(h *Health) { r.health = h }
+
+func (r *Router) SetStrategy(s string) {
+	switch s {
+	case "cost", "stability", "hybrid", "weight":
+		r.strategy = s
+	default:
+		r.strategy = "weight"
+	}
+}
 
 func (r *Router) Replace(aliases []entity.ModelAlias, channels []entity.Channel) {
 	am := make(map[string][]string, len(aliases))
@@ -107,10 +117,54 @@ func (r *Router) OrderForAttempt(model string) ([]entity.Channel, error) {
 			j++
 		}
 		group := append([]entity.Channel(nil), cands[i:j]...)
-		ordered = append(ordered, r.weightedShuffle(group)...)
+		switch r.strategy {
+		case "cost":
+			ordered = append(ordered, r.sortByCost(group)...)
+		case "stability":
+			ordered = append(ordered, r.sortByStability(group)...)
+		case "hybrid":
+			ordered = append(ordered, r.sortByHybrid(group)...)
+		default:
+			ordered = append(ordered, r.weightedShuffle(group)...)
+		}
 		i = j
 	}
 	return ordered, nil
+}
+
+func (r *Router) sortByCost(group []entity.Channel) []entity.Channel {
+	out := append([]entity.Channel(nil), group...)
+	sort.SliceStable(out, func(i, j int) bool {
+		ci := out[i].CostPromptMicroPer1K + out[i].CostCompletionMicroPer1K
+		cj := out[j].CostPromptMicroPer1K + out[j].CostCompletionMicroPer1K
+		if ci == 0 {
+			ci = 1 << 30
+		}
+		if cj == 0 {
+			cj = 1 << 30
+		}
+		return ci < cj
+	})
+	return out
+}
+
+func (r *Router) sortByStability(group []entity.Channel) []entity.Channel {
+	out := append([]entity.Channel(nil), group...)
+	sort.SliceStable(out, func(i, j int) bool {
+		oi := r.health != nil && r.health.Open(out[i].ID)
+		oj := r.health != nil && r.health.Open(out[j].ID)
+		if oi != oj {
+			return !oi && oj
+		}
+		return out[i].Priority > out[j].Priority
+	})
+	return out
+}
+
+func (r *Router) sortByHybrid(group []entity.Channel) []entity.Channel {
+	// Prefer stable then cheaper.
+	stable := r.sortByStability(group)
+	return r.sortByCost(stable)
 }
 
 func (r *Router) weightedShuffle(group []entity.Channel) []entity.Channel {

@@ -16,6 +16,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/errs"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metrics"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/wallet"
@@ -34,11 +35,17 @@ type Server struct {
 	Wallet            *wallet.Store
 	OIDC              *conf.OIDC
 	ExposeVerifyToken bool
-	BalanceWarnMicro  int64
-	Mux               *http.ServeMux
-	ready             readyState
-	oidcMu            sync.RWMutex
-	oidcRT            *oidcRuntime
+	BalanceWarnMicro int64
+	FallbackModel    string
+	Concurrent       interface {
+		Acquire(keyID string) bool
+		Release(keyID string)
+	}
+	EmbedFn func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error)
+	Mux     *http.ServeMux
+	ready   readyState
+	oidcMu  sync.RWMutex
+	oidcRT  *oidcRuntime
 }
 
 func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Service, meter port.UsageMeter, ctrl *control.Service, rl port.RateLimiter) *Server {
@@ -47,6 +54,7 @@ func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Ser
 	s.Mux.HandleFunc("GET /readyz", s.handleReadyz)
 	s.Mux.HandleFunc("GET /v1/models", s.withAuth(s.handleModels))
 	s.Mux.HandleFunc("POST /v1/chat/completions", s.withAuth(s.handleChat))
+	s.Mux.HandleFunc("POST /v1/embeddings", s.withAuth(s.handleEmbeddings))
 	s.mountControl(ctrl)
 	s.mountWallet()
 	s.mountOIDC()
@@ -172,6 +180,26 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
+	}
+	if !authn.AllowModel(p, req.Model) {
+		writeErr(w, http.StatusForbidden, "model_not_allowed", "model not allowed for this key")
+		return
+	}
+	if !authn.AllowIP(p, clientIP(r)) {
+		writeErr(w, http.StatusForbidden, "ip_not_allowed", "client IP not allowed for this key")
+		return
+	}
+	if s.Concurrent != nil {
+		if !s.Concurrent.Acquire(p.KeyID) {
+			if s.FallbackModel != "" && req.Model != s.FallbackModel {
+				req.Model = s.FallbackModel
+			} else {
+				writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "concurrency limit exceeded")
+				return
+			}
+		} else {
+			defer s.Concurrent.Release(p.KeyID)
+		}
 	}
 
 	if !s.hasCredit(p.TenantID) {

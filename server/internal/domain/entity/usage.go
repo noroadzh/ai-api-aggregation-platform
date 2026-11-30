@@ -11,6 +11,7 @@ type UsageRecord struct {
 	Status           string
 	UsageSource      string
 	SellMicro        int64
+	CostMicro        int64
 	Currency         string
 	FxRateID         string // set when sell currency converted via platform FX table
 }

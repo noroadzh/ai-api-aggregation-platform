@@ -4,7 +4,7 @@ import { ROLE_LABEL } from './types'
 const STORAGE_KEY = 'aigw.console.session'
 
 function normalizeRole(role: string): Role | null {
-  if (role === 'admin' || role === 'operator') return 'admin'
+  if (role === 'admin' || role === 'operator' || role === 'readonly') return 'admin'
   if (role === 'user' || role === 'tenant') return 'user'
   return null
 }

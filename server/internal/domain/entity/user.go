@@ -3,8 +3,10 @@ package entity
 type UserRole string
 
 const (
-	UserRoleAdmin UserRole = "admin"
-	UserRoleUser  UserRole = "user"
+	UserRoleAdmin    UserRole = "admin"
+	UserRoleOperator UserRole = "operator"
+	UserRoleReadonly UserRole = "readonly"
+	UserRoleUser     UserRole = "user"
 )
 
 type User struct {

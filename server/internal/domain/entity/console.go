@@ -5,11 +5,12 @@ import "time"
 type ConsoleRole string
 
 const (
-	RoleAdmin ConsoleRole = "admin"
-	RoleUser  ConsoleRole = "user"
-	// Legacy aliases kept for older configs/tests during transition.
-	RoleOperator ConsoleRole = RoleAdmin
-	RoleTenant   ConsoleRole = RoleUser
+	RoleAdmin    ConsoleRole = "admin"
+	RoleOperator ConsoleRole = "operator"
+	RoleReadonly ConsoleRole = "readonly"
+	RoleUser     ConsoleRole = "user"
+	// Legacy alias.
+	RoleTenant ConsoleRole = RoleUser
 )
 
 type ConsoleUser struct {

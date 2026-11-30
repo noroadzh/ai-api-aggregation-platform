@@ -50,6 +50,22 @@ users:
 rate_limit:
   rpm: 120
   tpm: 200000
+  concurrency: 32
+
+routing:
+  strategy: weight # weight | cost | stability | hybrid
+  # fallback_model: gpt-demo
+
+# private license (F-05); required checks when deployment.mode=private and fields set
+# license:
+#   mode: instance
+#   instance_id: site-demo
+#   expires_at: "2027-12-31T00:00:00Z"
+
+# content_safety:
+#   enabled: false
+
+
 
 # Optional prepaid balances (micro). Omit tenants to disable balance checks (unlimited).
 tenants:
@@ -79,7 +95,7 @@ price_book:
 console_users:
   - username: admin
     password: admin-demo
-    role: operator
+    role: admin
     tenant_id: platform
   - username: tenant
     password: tenant-demo
