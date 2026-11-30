@@ -88,5 +88,5 @@ func newStaticServer(t *testing.T) *httpserver.Server {
 	auth := authn.NewStore(cfg.APIKeys)
 	router := routing.New(nil, nil, nil)
 	meter := metering.NewMemory()
-	return httpserver.New(auth, chat.New(router, provider.NewRegistry(openaiadapter.New(http.DefaultClient)), meter), catalog.New(nil), meter, nil, nil)
+	return httpserver.New(auth, chat.New(router, provider.NewRegistry(openaiadapter.New(http.DefaultClient)), meter, cfg.DomainPriceBook()), catalog.New(nil), meter, nil, nil)
 }

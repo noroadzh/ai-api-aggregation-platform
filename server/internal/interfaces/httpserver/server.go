@@ -35,6 +35,7 @@ func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Ser
 	s.Mux.HandleFunc("GET /v1/models", s.withAuth(s.handleModels))
 	s.Mux.HandleFunc("POST /v1/chat/completions", s.withAuth(s.handleChat))
 	s.mountControl(ctrl)
+	// Console static routes are mounted later via MountConsole so API patterns win.
 	return s
 }
 

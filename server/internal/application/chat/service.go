@@ -6,8 +6,8 @@ import (
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/errs"
-	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/policy"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
 )
 
 type StatusError interface {
@@ -29,10 +29,22 @@ type Service struct {
 	Router    port.ChannelRouter
 	Providers port.ProviderRegistry
 	Meter     port.UsageMeter
+	Prices    entity.PriceBook
 }
 
-func New(router port.ChannelRouter, providers port.ProviderRegistry, meter port.UsageMeter) *Service {
-	return &Service{Router: router, Providers: providers, Meter: meter}
+func New(router port.ChannelRouter, providers port.ProviderRegistry, meter port.UsageMeter, prices entity.PriceBook) *Service {
+	return &Service{Router: router, Providers: providers, Meter: meter, Prices: prices}
+}
+
+func (s *Service) price(rec *entity.UsageRecord) {
+	if item, ok := policy.FindPrice(s.Prices, rec.ModelAlias); ok {
+		rec.Currency = item.Currency
+		if rec.Status == "success" {
+			rec.SellMicro = policy.SellMicro(rec.PromptTokens, rec.CompletionTokens, item)
+		}
+	} else if rec.Currency == "" {
+		rec.Currency = "USD"
+	}
 }
 
 func (s *Service) Complete(ctx context.Context, p entity.Principal, requestID string, req entity.ChatRequest) (*Result, error) {
@@ -66,6 +78,7 @@ func (s *Service) Complete(ctx context.Context, p entity.Principal, requestID st
 			rec.CompletionTokens = res.Usage.CompletionTokens
 			rec.UsageSource = "upstream"
 		}
+		s.price(&rec)
 		s.Meter.Emit(rec)
 		return &Result{Response: res, ChannelID: ch.ID}, nil
 	}
@@ -74,10 +87,12 @@ func (s *Service) Complete(ctx context.Context, p entity.Principal, requestID st
 	if len(order) > 0 {
 		chID = order[len(order)-1].ID
 	}
-	s.Meter.Emit(entity.UsageRecord{
+	rec := entity.UsageRecord{
 		RequestID: requestID, TenantID: p.TenantID, KeyID: p.KeyID,
 		ModelAlias: req.Model, ChannelID: chID, Status: "error", UsageSource: "missing",
-	})
+	}
+	s.price(&rec)
+	s.Meter.Emit(rec)
 	if lastErr == nil {
 		lastErr = errs.ErrUpstream
 	}
@@ -107,16 +122,17 @@ func (s *Service) Stream(ctx context.Context, p entity.Principal, requestID stri
 			}
 			continue
 		}
-		// wrap channel to emit meter on done
 		out := make(chan entity.StreamEvent)
 		go func(chID string, in <-chan entity.StreamEvent) {
 			defer close(out)
 			for ev := range in {
 				if ev.Done {
-					s.Meter.Emit(entity.UsageRecord{
+					rec := entity.UsageRecord{
 						RequestID: requestID, TenantID: p.TenantID, KeyID: p.KeyID,
 						ModelAlias: req.Model, ChannelID: chID, Status: "success", UsageSource: "missing",
-					})
+					}
+					s.price(&rec)
+					s.Meter.Emit(rec)
 				}
 				out <- ev
 			}

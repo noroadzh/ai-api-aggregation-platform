@@ -36,7 +36,7 @@ func build(t *testing.T, upstreamURL string, client *http.Client) (*httpserver.S
 	router := routing.New(cfg.DomainAliases(), cfg.DomainChannels(), nil)
 	reg := provider.NewRegistry(openaiadapter.New(client))
 	meter := metering.NewMemory()
-	chatSvc := chat.New(router, reg, meter)
+	chatSvc := chat.New(router, reg, meter, cfg.DomainPriceBook())
 	catalogSvc := catalog.New(cfg.DomainAliases())
 	return httpserver.New(auth, chatSvc, catalogSvc, meter, nil, nil), meter
 }

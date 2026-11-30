@@ -23,7 +23,7 @@ func TestReadyzOKWithoutDeps(t *testing.T) {
 	auth := authn.NewStore(cfg.APIKeys)
 	router := routing.New(nil, nil, nil)
 	meter := metering.NewMemory()
-	srv := httpserver.New(auth, chat.New(router, provider.NewRegistry(openaiadapter.New(http.DefaultClient)), meter), catalog.New(nil), meter, nil, nil)
+	srv := httpserver.New(auth, chat.New(router, provider.NewRegistry(openaiadapter.New(http.DefaultClient)), meter, cfg.DomainPriceBook()), catalog.New(nil), meter, nil, nil)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 	res, err := http.Get(ts.URL + "/readyz")
@@ -41,7 +41,7 @@ func TestReadyzFailsWhenPostgresProbeFails(t *testing.T) {
 	auth := authn.NewStore(cfg.APIKeys)
 	router := routing.New(nil, nil, nil)
 	meter := metering.NewMemory()
-	srv := httpserver.New(auth, chat.New(router, provider.NewRegistry(openaiadapter.New(http.DefaultClient)), meter), catalog.New(nil), meter, nil, nil)
+	srv := httpserver.New(auth, chat.New(router, provider.NewRegistry(openaiadapter.New(http.DefaultClient)), meter, cfg.DomainPriceBook()), catalog.New(nil), meter, nil, nil)
 	srv.SetReadyChecks(httpserver.ReadyChecks{
 		PingPostgres: func(context.Context) error { return errors.New("down") },
 	})

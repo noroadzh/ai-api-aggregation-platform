@@ -18,6 +18,20 @@ type File struct {
 	ModelAliases []ModelAlias  `yaml:"model_aliases"`
 	Channels     []Channel     `yaml:"channels"`
 	ConsoleUsers []ConsoleUser `yaml:"console_users"`
+	PriceBook    PriceBook     `yaml:"price_book"`
+}
+
+type PriceBook struct {
+	ID      string      `yaml:"id"`
+	Version string      `yaml:"version"`
+	Items   []PriceItem `yaml:"items"`
+}
+
+type PriceItem struct {
+	Model                string `yaml:"model"`
+	Currency             string `yaml:"currency"`
+	PromptMicroPer1K     int64  `yaml:"prompt_micro_per_1k"`
+	CompletionMicroPer1K int64  `yaml:"completion_micro_per_1k"`
 }
 
 type Deployment struct {
@@ -83,6 +97,24 @@ func Load(path string) (*File, error) {
 	if f.RateLimit.RPM <= 0 {
 		f.RateLimit.RPM = 120
 	}
+	if f.PriceBook.ID == "" {
+		f.PriceBook.ID = "pb_default"
+	}
+	if f.PriceBook.Version == "" {
+		f.PriceBook.Version = "v1"
+	}
+	if len(f.PriceBook.Items) == 0 {
+		f.PriceBook.Items = []PriceItem{
+			{Model: "gpt-demo", Currency: "USD", PromptMicroPer1K: 500, CompletionMicroPer1K: 1500},
+			{Model: "claude-demo", Currency: "USD", PromptMicroPer1K: 800, CompletionMicroPer1K: 2400},
+			{Model: "multi-demo", Currency: "USD", PromptMicroPer1K: 500, CompletionMicroPer1K: 1500},
+		}
+	}
+	for i := range f.PriceBook.Items {
+		if f.PriceBook.Items[i].Currency == "" {
+			f.PriceBook.Items[i].Currency = "USD"
+		}
+	}
 	for i := range f.Channels {
 		if f.Channels[i].Weight <= 0 {
 			f.Channels[i].Weight = 1
@@ -108,4 +140,34 @@ func (f *File) DomainAliases() []entity.ModelAlias {
 		out = append(out, entity.ModelAlias{Alias: a.Alias, Channels: append([]string(nil), a.Channels...)})
 	}
 	return out
+}
+
+func (f *File) DomainPriceBook() entity.PriceBook {
+	id, ver := f.PriceBook.ID, f.PriceBook.Version
+	src := f.PriceBook.Items
+	if id == "" {
+		id = "pb_default"
+	}
+	if ver == "" {
+		ver = "v1"
+	}
+	if len(src) == 0 {
+		src = []PriceItem{
+			{Model: "gpt-demo", Currency: "USD", PromptMicroPer1K: 500, CompletionMicroPer1K: 1500},
+			{Model: "claude-demo", Currency: "USD", PromptMicroPer1K: 800, CompletionMicroPer1K: 2400},
+			{Model: "multi-demo", Currency: "USD", PromptMicroPer1K: 500, CompletionMicroPer1K: 1500},
+		}
+	}
+	items := make([]entity.PriceItem, 0, len(src))
+	for _, it := range src {
+		cur := it.Currency
+		if cur == "" {
+			cur = "USD"
+		}
+		items = append(items, entity.PriceItem{
+			ModelAlias: it.Model, Currency: cur,
+			PromptMicroPer1K: it.PromptMicroPer1K, CompletionMicroPer1K: it.CompletionMicroPer1K,
+		})
+	}
+	return entity.PriceBook{ID: id, Version: ver, Items: items}
 }

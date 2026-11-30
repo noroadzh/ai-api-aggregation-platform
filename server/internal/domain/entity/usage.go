@@ -10,4 +10,6 @@ type UsageRecord struct {
 	CompletionTokens int
 	Status           string
 	UsageSource      string
+	SellMicro        int64
+	Currency         string
 }

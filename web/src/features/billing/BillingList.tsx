@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import { Badge } from '../../components/ui/Badge'
+import { Button } from '../../components/ui/Button'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { PageCard } from '../../components/ui/PageCard'
 import type { Invoice } from '../../types/api'
@@ -19,16 +20,42 @@ const statusLabel: Record<string, string> = {
 export function BillingList() {
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
+  const load = useCallback(() => {
     api
       .get<Invoice[]>('/api/tenant/invoices')
       .then(setInvoices)
       .catch((err: Error) => setError(err.message))
   }, [])
 
+  useEffect(() => {
+    load()
+  }, [load])
+
+  async function rebuild() {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.post('/api/tenant/invoices/rebuild', {})
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '重建失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <PageCard title="账单" description="种子账单数据；完整批价在 P3 落地。">
+    <PageCard
+      title="账单"
+      description="按价目批价后的账期汇总。可点「按本月用量重建」刷新。"
+      actions={
+        <Button disabled={busy} onClick={() => void rebuild()}>
+          {busy ? '重建中…' : '按本月用量重建'}
+        </Button>
+      }
+    >
       {error ? <p className={styles.hint}>{error}</p> : null}
       {!error && invoices.length === 0 ? <EmptyState title="暂无账单">账期结束后将生成汇总。</EmptyState> : null}
       {invoices.length > 0 ? (

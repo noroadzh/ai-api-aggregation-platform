@@ -216,6 +216,18 @@ func (m *Memory) ListInvoices(_ string) []entity.Invoice {
 	return append([]entity.Invoice(nil), m.invoices...)
 }
 
+func (m *Memory) UpsertInvoice(inv entity.Invoice) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.invoices {
+		if m.invoices[i].Period == inv.Period {
+			m.invoices[i] = inv
+			return
+		}
+	}
+	m.invoices = append([]entity.Invoice{inv}, m.invoices...)
+}
+
 func (m *Memory) DeploymentMode() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

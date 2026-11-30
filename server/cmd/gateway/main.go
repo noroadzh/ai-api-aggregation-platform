@@ -87,9 +87,10 @@ func main() {
 	}
 
 	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient), anthropic.New(http.DefaultClient))
-	chatSvc := chat.New(router, reg, meter)
+	prices := cfg.DomainPriceBook()
+	chatSvc := chat.New(router, reg, meter, prices)
 	catalogSvc := catalog.New(aliasList(aliases))
-	ctrl := control.New(store, meter)
+	ctrl := control.New(store, meter, prices)
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)
 	srv.SetReadyChecks(ready)
 

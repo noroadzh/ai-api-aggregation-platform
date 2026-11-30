@@ -26,6 +26,8 @@ func (s *Server) mountControl(ctrl *control.Service) {
 	s.Mux.HandleFunc("GET /api/tenant/usage", s.withSession(entity.RoleTenant, s.handleTenantUsage))
 	s.Mux.HandleFunc("GET /api/admin/usage", s.withSession(entity.RoleOperator, s.handleAdminUsage))
 	s.Mux.HandleFunc("GET /api/tenant/invoices", s.withSession(entity.RoleTenant, s.handleInvoices))
+	s.Mux.HandleFunc("POST /api/tenant/invoices/rebuild", s.withSession(entity.RoleTenant, s.handleRebuildInvoice))
+	s.Mux.HandleFunc("GET /api/admin/price-books", s.withSession(entity.RoleOperator, s.handlePriceBooks))
 	s.Mux.HandleFunc("GET /api/admin/deployment", s.withSession(entity.RoleOperator, s.handleDeployment))
 }
 
@@ -158,6 +160,21 @@ func (s *Server) handleAdminUsage(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleInvoices(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
 	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListInvoices(sess.TenantID))
+}
+
+func (s *Server) handleRebuildInvoice(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	var body struct {
+		Period string `json:"period"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	inv := s.Ctrl.RebuildInvoice(sess.TenantID, body.Period)
+	writeJSON(w, http.StatusOK, inv)
+}
+
+func (s *Server) handlePriceBooks(w http.ResponseWriter, _ *http.Request) {
+	pb := s.Ctrl.PriceBook()
+	writeJSON(w, http.StatusOK, []any{pb})
 }
 
 func (s *Server) handleDeployment(w http.ResponseWriter, _ *http.Request) {

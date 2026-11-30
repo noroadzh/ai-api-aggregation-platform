@@ -11,6 +11,24 @@ deployment:
 rate_limit:
   rpm: 120
 
+# Sell price book (micro per 1K tokens). See docs/01 计费货币与汇兑口径.
+price_book:
+  id: pb_default
+  version: v1
+  items:
+    - model: gpt-demo
+      currency: USD
+      prompt_micro_per_1k: 500
+      completion_micro_per_1k: 1500
+    - model: claude-demo
+      currency: USD
+      prompt_micro_per_1k: 800
+      completion_micro_per_1k: 2400
+    - model: multi-demo
+      currency: USD
+      prompt_micro_per_1k: 500
+      completion_micro_per_1k: 1500
+
 # Console demo users (control plane). Replace in real deployments.
 console_users:
   - username: admin
