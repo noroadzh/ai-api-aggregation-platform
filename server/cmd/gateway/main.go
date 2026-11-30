@@ -325,8 +325,8 @@ func main() {
 	srv.SetAlerter(alerter)
 	bud := quota.NewBudget(cfg.Tenants)
 	srv.Budget = bud
-	store.SetBudgetHook(func(scopeID string, maxReq, maxTok int64) {
-		bud.SetLimits(scopeID, maxReq, maxTok)
+	store.SetBudgetHook(func(scopeID string, maxReq, maxTok, maxAmt int64) {
+		bud.SetLimitsFull(scopeID, maxReq, maxTok, maxAmt)
 	})
 	srv.Safety = contentsafety.New(cfg.ContentSafety.Enabled, cfg.ContentSafety.WebhookURL)
 	srv.Risk = risk.NewGuard(alerter)

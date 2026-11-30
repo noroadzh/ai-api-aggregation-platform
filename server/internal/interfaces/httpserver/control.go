@@ -30,6 +30,7 @@ func (s *Server) mountControl(ctrl *control.Service) {
 	s.Mux.HandleFunc("DELETE /api/admin/model-aliases/{alias}", s.withRoles(staffWrite, s.handleDeleteAlias))
 	s.Mux.HandleFunc("GET /api/tenant/keys", s.withSession(entity.RoleUser, s.handleListKeys))
 	s.Mux.HandleFunc("POST /api/tenant/keys", s.withSession(entity.RoleUser, s.handleCreateKey))
+	s.Mux.HandleFunc("PATCH /api/tenant/keys/{id}", s.withSession(entity.RoleUser, s.handleUpdateKey))
 	s.Mux.HandleFunc("POST /api/tenant/keys/{id}/revoke", s.withSession(entity.RoleUser, s.handleRevokeKey))
 	s.Mux.HandleFunc("GET /api/tenant/projects", s.withSession(entity.RoleUser, s.handleListProjects))
 	s.Mux.HandleFunc("POST /api/tenant/projects", s.withSession(entity.RoleUser, s.handleCreateProject))
@@ -280,7 +281,7 @@ func (s *Server) refreshCatalog() {
 
 func (s *Server) handleListKeys(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
-	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListKeys(sess.TenantID))
+	writeJSON(w, http.StatusOK, s.Ctrl.Keys(sess.TenantID))
 }
 
 func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
@@ -329,29 +330,52 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
-	var body struct {
-		Name      string `json:"name"`
-		ProjectID string `json:"project_id"`
-	}
+	var body entity.APIKeyWrite
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if body.Name == "" {
 		body.Name = "API Key"
 	}
-	view, plain, err := s.Ctrl.Store.CreateKey(sess.TenantID, body.Name, body.ProjectID)
+	view, plain, err := s.Ctrl.Store.CreateKey(sess.TenantID, body)
 	if err != nil {
-		if err.Error() == "tenant_required" {
+		switch err.Error() {
+		case "tenant_required":
 			writeErr(w, http.StatusBadRequest, "tenant_required", "tenant_id required in saas mode")
-			return
-		}
-		if err.Error() == "project_not_found" {
+		case "project_not_found":
 			writeErr(w, http.StatusBadRequest, "project_not_found", "project not found for tenant")
-			return
+		case "invalid_expires_at":
+			writeErr(w, http.StatusBadRequest, "invalid_expires_at", "expires_at must be RFC3339")
+		default:
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 		}
-		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
 	s.audit(sess.Username, "key.create", view.ID, view.Prefix)
 	writeJSON(w, http.StatusCreated, map[string]any{"key": view, "plaintext": plain})
+}
+
+func (s *Server) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	id := r.PathValue("id")
+	var body entity.APIKeyWrite
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	view, err := s.Ctrl.Store.UpdateKey(sess.TenantID, id, body)
+	if err != nil {
+		switch err.Error() {
+		case "not_found":
+			writeErr(w, http.StatusNotFound, "not_found", "key not found")
+		case "key_revoked":
+			writeErr(w, http.StatusBadRequest, "key_revoked", "revoked key cannot be updated")
+		case "project_not_found":
+			writeErr(w, http.StatusBadRequest, "project_not_found", "project not found for tenant")
+		case "invalid_expires_at":
+			writeErr(w, http.StatusBadRequest, "invalid_expires_at", "expires_at must be RFC3339")
+		default:
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		}
+		return
+	}
+	s.audit(sess.Username, "key.update", view.ID, view.Status)
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {

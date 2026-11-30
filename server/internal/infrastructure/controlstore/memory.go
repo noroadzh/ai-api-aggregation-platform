@@ -32,7 +32,7 @@ type Memory struct {
 	invoices  []entity.Invoice
 	keysAuth  *authn.Store
 	onChange  func()
-	onBudget  func(scopeID string, maxReq, maxTok int64)
+	onBudget  func(scopeID string, maxReq, maxTok, maxAmt int64)
 	db        *sql.DB
 	box       *secrets.Box
 }
@@ -401,9 +401,10 @@ func (m *Memory) ListKeys(tenantID string) []entity.APIKeyView {
 	return out
 }
 
-func (m *Memory) SetBudgetHook(fn func(scopeID string, maxReq, maxTok int64)) {
+func (m *Memory) SetBudgetHook(fn func(scopeID string, maxReq, maxTok, maxAmt int64)) {
 	m.onBudget = fn
 	m.ApplyProjectBudgets()
+	m.ApplyKeyBudgets()
 }
 
 // ApplyProjectBudgets pushes stored project caps into the budget hook (after PG load).
@@ -415,9 +416,46 @@ func (m *Memory) ApplyProjectBudgets() {
 	defer m.mu.RUnlock()
 	for _, p := range m.projects {
 		if p.MaxRequests > 0 || p.MaxTokens > 0 {
-			m.onBudget("project:"+p.ID, p.MaxRequests, p.MaxTokens)
+			m.onBudget("project:"+p.ID, p.MaxRequests, p.MaxTokens, 0)
 		}
 	}
+}
+
+func (m *Memory) ApplyKeyBudgets() {
+	if m.onBudget == nil {
+		return
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, k := range m.keys {
+		if k.Status != "active" && k.Status != "disabled" {
+			continue
+		}
+		if k.MaxRequests > 0 || k.MaxTokens > 0 || k.MaxAmountMicro > 0 {
+			m.onBudget("key:"+k.ID, k.MaxRequests, k.MaxTokens, k.MaxAmountMicro)
+		}
+	}
+}
+
+func (m *Memory) syncKeyBudget(k entity.APIKeyView) {
+	if m.onBudget == nil {
+		return
+	}
+	m.onBudget("key:"+k.ID, k.MaxRequests, k.MaxTokens, k.MaxAmountMicro)
+}
+
+func principalFromKey(k entity.APIKeyView) entity.Principal {
+	p := entity.Principal{
+		KeyID: k.ID, TenantID: k.TenantID, ProjectID: k.ProjectID, Prefix: k.Prefix,
+		AllowedModels: append([]string(nil), k.AllowedModels...),
+		AllowedIPs:    append([]string(nil), k.AllowedIPs...),
+	}
+	if k.ExpiresAt != "" {
+		if t, err := time.Parse(time.RFC3339, k.ExpiresAt); err == nil {
+			p.ExpiresAt = t
+		}
+	}
+	return p
 }
 
 func (m *Memory) ListProjects(tenantID string) []entity.Project {
@@ -454,7 +492,7 @@ func (m *Memory) CreateProject(tenantID, name string, maxReq, maxTok int64) (ent
 	m.mu.Unlock()
 	m.persistProject(p)
 	if m.onBudget != nil && (maxReq > 0 || maxTok > 0) {
-		m.onBudget("project:"+p.ID, maxReq, maxTok)
+		m.onBudget("project:"+p.ID, maxReq, maxTok, 0)
 	}
 	return p, nil
 }
@@ -472,7 +510,7 @@ func (m *Memory) UpdateProject(tenantID, id, name string, maxReq, maxTok int64) 
 			p := m.projects[i]
 			m.persistProject(p)
 			if m.onBudget != nil {
-				m.onBudget("project:"+p.ID, maxReq, maxTok)
+				m.onBudget("project:"+p.ID, maxReq, maxTok, 0)
 			}
 			return p, true
 		}
@@ -494,13 +532,22 @@ func (m *Memory) HasProject(tenantID, projectID string) bool {
 	return false
 }
 
-func (m *Memory) CreateKey(tenantID, name, projectID string) (entity.APIKeyView, string, error) {
+func (m *Memory) CreateKey(tenantID string, w entity.APIKeyWrite) (entity.APIKeyView, string, error) {
 	tid := m.normalizeTenantID(tenantID)
 	if tid == "" {
 		return entity.APIKeyView{}, "", fmt.Errorf("tenant_required")
 	}
-	if projectID != "" && !m.HasProject(tid, projectID) {
+	if w.ProjectID != "" && !m.HasProject(tid, w.ProjectID) {
 		return entity.APIKeyView{}, "", fmt.Errorf("project_not_found")
+	}
+	name := w.Name
+	if name == "" {
+		name = "API Key"
+	}
+	if w.ExpiresAt != "" {
+		if _, err := time.Parse(time.RFC3339, w.ExpiresAt); err != nil {
+			return entity.APIKeyView{}, "", fmt.Errorf("invalid_expires_at")
+		}
 	}
 	plain, err := randomToken()
 	if err != nil {
@@ -513,17 +560,83 @@ func (m *Memory) CreateKey(tenantID, name, projectID string) (entity.APIKeyView,
 		prefix = prefix[:7]
 	}
 	view := entity.APIKeyView{
-		ID: id, TenantID: tid, ProjectID: projectID, Name: name, Prefix: prefix, Status: "active",
+		ID: id, TenantID: tid, ProjectID: w.ProjectID, Name: name, Prefix: prefix, Status: "active",
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		MaxRequests: w.MaxRequests, MaxTokens: w.MaxTokens, MaxAmountMicro: w.MaxAmountMicro,
+		AllowedModels: append([]string(nil), w.AllowedModels...),
+		AllowedIPs:    append([]string(nil), w.AllowedIPs...),
+		ExpiresAt:     w.ExpiresAt,
 	}
 	m.mu.Lock()
 	m.keys = append([]entity.APIKeyView{view}, m.keys...)
 	m.mu.Unlock()
 	if m.keysAuth != nil {
-		m.keysAuth.RegisterWithProject(id, tid, projectID, plain, prefix)
-		_ = m.keysAuth.PersistKeyWithProject(id, tid, projectID, name, plain, prefix, "active")
+		m.keysAuth.RegisterPrincipal(principalFromKey(view), plain, "active")
+		_ = m.keysAuth.PersistAPIKey(view, plain)
 	}
+	m.syncKeyBudget(view)
 	return view, plain, nil
+}
+
+func (m *Memory) UpdateKey(tenantID, id string, w entity.APIKeyWrite) (entity.APIKeyView, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.keys {
+		if m.keys[i].ID != id || m.keys[i].TenantID != tenantID {
+			continue
+		}
+		if m.keys[i].Status == "revoked" {
+			return entity.APIKeyView{}, fmt.Errorf("key_revoked")
+		}
+		k := &m.keys[i]
+		if w.Name != "" {
+			k.Name = w.Name
+		}
+		if w.ProjectID != "" {
+			if !m.hasProjectLocked(tenantID, w.ProjectID) {
+				return entity.APIKeyView{}, fmt.Errorf("project_not_found")
+			}
+			k.ProjectID = w.ProjectID
+		}
+		k.MaxRequests = w.MaxRequests
+		k.MaxTokens = w.MaxTokens
+		k.MaxAmountMicro = w.MaxAmountMicro
+		if w.AllowedModels != nil {
+			k.AllowedModels = append([]string(nil), w.AllowedModels...)
+		}
+		if w.AllowedIPs != nil {
+			k.AllowedIPs = append([]string(nil), w.AllowedIPs...)
+		}
+		if w.ExpiresAt != "" {
+			if _, err := time.Parse(time.RFC3339, w.ExpiresAt); err != nil {
+				return entity.APIKeyView{}, fmt.Errorf("invalid_expires_at")
+			}
+			k.ExpiresAt = w.ExpiresAt
+		}
+		if w.Status == "active" || w.Status == "disabled" {
+			k.Status = w.Status
+		}
+		out := *k
+		if m.keysAuth != nil {
+			m.keysAuth.PutPrincipal(principalFromKey(out), out.Status)
+			_ = m.keysAuth.PersistAPIKey(out, "")
+		}
+		m.syncKeyBudget(out)
+		return out, nil
+	}
+	return entity.APIKeyView{}, fmt.Errorf("not_found")
+}
+
+func (m *Memory) hasProjectLocked(tenantID, projectID string) bool {
+	if projectID == "" {
+		return true
+	}
+	for _, p := range m.projects {
+		if p.ID == projectID && p.TenantID == tenantID {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Memory) RevokeKey(tenantID, id string) bool {
@@ -534,6 +647,9 @@ func (m *Memory) RevokeKey(tenantID, id string) bool {
 			m.keys[i].Status = "revoked"
 			if m.keysAuth != nil {
 				m.keysAuth.Revoke(id)
+			}
+			if m.onBudget != nil {
+				m.onBudget("key:"+id, 0, 0, 0)
 			}
 			return true
 		}

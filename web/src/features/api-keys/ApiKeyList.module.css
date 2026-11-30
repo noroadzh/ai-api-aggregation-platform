@@ -68,3 +68,9 @@
   background: var(--color-surface, #fff);
   color: inherit;
 }
+
+.stats {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -18,7 +19,8 @@ import (
 type Store struct {
 	mu     sync.RWMutex
 	byHash map[string]entity.Principal
-	byID   map[string]string // key id -> hash (for revoke)
+	byID   map[string]string // key id -> hash
+	status map[string]string // key id -> active|disabled|revoked
 	db     *sql.DB
 }
 
@@ -26,6 +28,7 @@ func NewStore(keys []conf.APIKeyPlain) *Store {
 	s := &Store{
 		byHash: make(map[string]entity.Principal, len(keys)),
 		byID:   make(map[string]string, len(keys)),
+		status: make(map[string]string, len(keys)),
 	}
 	for _, k := range keys {
 		if k.Key == "" {
@@ -52,6 +55,7 @@ func (s *Store) RegisterFull(k conf.APIKeyPlain) {
 	h := HashKey(k.Key)
 	s.byHash[h] = p
 	s.byID[k.ID] = h
+	s.status[k.ID] = "active"
 }
 
 func HashKey(plain string) string {
@@ -60,11 +64,27 @@ func HashKey(plain string) string {
 }
 
 func (s *Store) Register(id, tenantID, plain, prefix string) {
-	s.RegisterWithProject(id, tenantID, "", plain, prefix)
+	s.RegisterPrincipal(entity.Principal{KeyID: id, TenantID: tenantID, Prefix: prefix}, plain, "active")
 }
 
 func (s *Store) RegisterWithProject(id, tenantID, projectID, plain, prefix string) {
-	s.RegisterHash(id, tenantID, projectID, HashKey(plain), prefix)
+	s.RegisterPrincipal(entity.Principal{KeyID: id, TenantID: tenantID, ProjectID: projectID, Prefix: prefix}, plain, "active")
+}
+
+func (s *Store) RegisterPrincipal(p entity.Principal, plain, status string) {
+	if status == "" {
+		status = "active"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := HashKey(plain)
+	s.byID[p.KeyID] = h
+	s.status[p.KeyID] = status
+	if status == "active" {
+		s.byHash[h] = p
+	} else {
+		delete(s.byHash, h)
+	}
 }
 
 func (s *Store) RegisterHash(id, tenantID, projectID, hash, prefix string) {
@@ -72,6 +92,45 @@ func (s *Store) RegisterHash(id, tenantID, projectID, hash, prefix string) {
 	defer s.mu.Unlock()
 	s.byHash[hash] = entity.Principal{KeyID: id, TenantID: tenantID, ProjectID: projectID, Prefix: prefix}
 	s.byID[id] = hash
+	s.status[id] = "active"
+}
+
+// PutPrincipal updates in-memory principal fields for an existing key id.
+func (s *Store) PutPrincipal(p entity.Principal, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h, ok := s.byID[p.KeyID]
+	if !ok {
+		return
+	}
+	if status == "" {
+		status = s.status[p.KeyID]
+	}
+	if status == "" {
+		status = "active"
+	}
+	s.status[p.KeyID] = status
+	if status == "active" {
+		s.byHash[h] = p
+	} else {
+		delete(s.byHash, h)
+	}
+}
+
+func (s *Store) SetStatus(id, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h, ok := s.byID[id]
+	if !ok {
+		return
+	}
+	s.status[id] = status
+	if status == "active" {
+		// principal must already be in byID; restore requires principal copy — caller uses PutPrincipal
+		_ = h
+	} else {
+		delete(s.byHash, h)
+	}
 }
 
 func (s *Store) Revoke(id string) {
@@ -81,6 +140,7 @@ func (s *Store) Revoke(id string) {
 		delete(s.byHash, h)
 		delete(s.byID, id)
 	}
+	s.status[id] = "revoked"
 	if s.db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -93,21 +153,57 @@ func (s *Store) PersistKey(id, tenantID, name, plain, prefix, status string) err
 }
 
 func (s *Store) PersistKeyWithProject(id, tenantID, projectID, name, plain, prefix, status string) error {
+	view := entity.APIKeyView{
+		ID: id, TenantID: tenantID, ProjectID: projectID, Name: name, Prefix: prefix, Status: status,
+	}
+	return s.PersistAPIKey(view, plain)
+}
+
+func (s *Store) PersistAPIKey(view entity.APIKeyView, plain string) error {
 	if s.db == nil {
 		return nil
 	}
-	if status == "" {
-		status = "active"
+	if view.Status == "" {
+		view.Status = "active"
+	}
+	models, _ := json.Marshal(view.AllowedModels)
+	if view.AllowedModels == nil {
+		models = []byte("[]")
+	}
+	ips, _ := json.Marshal(view.AllowedIPs)
+	if view.AllowedIPs == nil {
+		ips = []byte("[]")
+	}
+	var exp any
+	if view.ExpiresAt != "" {
+		if t, err := time.Parse(time.RFC3339, view.ExpiresAt); err == nil {
+			exp = t.UTC()
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO api_keys (id, tenant_id, project_id, name, key_hash, prefix, status)
-VALUES ($1,$2,$3,$4,$5,$6,$7)
+INSERT INTO api_keys (
+  id, tenant_id, project_id, name, key_hash, prefix, status,
+  max_requests, max_tokens, max_amount_micro, allowed_models, allowed_ips, expires_at
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 ON CONFLICT (id) DO UPDATE SET
   tenant_id=EXCLUDED.tenant_id, project_id=EXCLUDED.project_id, name=EXCLUDED.name,
-  key_hash=EXCLUDED.key_hash, prefix=EXCLUDED.prefix, status=EXCLUDED.status`,
-		id, tenantID, nullIfEmpty(projectID), name, HashKey(plain), prefix, status,
+  key_hash=COALESCE(NULLIF(EXCLUDED.key_hash,''), api_keys.key_hash),
+  prefix=EXCLUDED.prefix, status=EXCLUDED.status,
+  max_requests=EXCLUDED.max_requests, max_tokens=EXCLUDED.max_tokens,
+  max_amount_micro=EXCLUDED.max_amount_micro,
+  allowed_models=EXCLUDED.allowed_models, allowed_ips=EXCLUDED.allowed_ips,
+  expires_at=EXCLUDED.expires_at`,
+		view.ID, view.TenantID, nullIfEmpty(view.ProjectID), view.Name,
+		func() string {
+			if plain == "" {
+				return ""
+			}
+			return HashKey(plain)
+		}(),
+		view.Prefix, view.Status,
+		view.MaxRequests, view.MaxTokens, view.MaxAmountMicro, models, ips, exp,
 	)
 	return err
 }
@@ -130,17 +226,55 @@ func (s *Store) AttachDB(db *sql.DB) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	rows, err := db.QueryContext(ctx, `
-SELECT id, tenant_id, COALESCE(project_id,''), key_hash, prefix FROM api_keys WHERE status='active'`)
+SELECT id, tenant_id, COALESCE(project_id,''), key_hash, prefix, status,
+  COALESCE(max_requests,0), COALESCE(max_tokens,0), COALESCE(max_amount_micro,0),
+  COALESCE(allowed_models::text,'[]'), COALESCE(allowed_ips::text,'[]'), expires_at
+FROM api_keys WHERE status IN ('active','disabled')`)
 	if err != nil {
-		return fmt.Errorf("load api_keys: %w", err)
+		// Fallback for pre-007 schemas
+		rows, err = db.QueryContext(ctx, `
+SELECT id, tenant_id, COALESCE(project_id,''), key_hash, prefix FROM api_keys WHERE status='active'`)
+		if err != nil {
+			return fmt.Errorf("load api_keys: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, tenantID, projectID, hash, prefix string
+			if err := rows.Scan(&id, &tenantID, &projectID, &hash, &prefix); err != nil {
+				return err
+			}
+			s.RegisterHash(id, tenantID, projectID, hash, prefix)
+		}
+		return rows.Err()
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, tenantID, projectID, hash, prefix string
-		if err := rows.Scan(&id, &tenantID, &projectID, &hash, &prefix); err != nil {
+		var (
+			id, tenantID, projectID, hash, prefix, status string
+			maxReq, maxTok, maxAmt                        int64
+			modelsJSON, ipsJSON                           string
+			exp                                           sql.NullTime
+		)
+		if err := rows.Scan(&id, &tenantID, &projectID, &hash, &prefix, &status,
+			&maxReq, &maxTok, &maxAmt, &modelsJSON, &ipsJSON, &exp); err != nil {
 			return err
 		}
-		s.RegisterHash(id, tenantID, projectID, hash, prefix)
+		p := entity.Principal{KeyID: id, TenantID: tenantID, ProjectID: projectID, Prefix: prefix}
+		_ = json.Unmarshal([]byte(modelsJSON), &p.AllowedModels)
+		_ = json.Unmarshal([]byte(ipsJSON), &p.AllowedIPs)
+		if exp.Valid {
+			p.ExpiresAt = exp.Time.UTC()
+		}
+		s.mu.Lock()
+		s.byID[id] = hash
+		s.status[id] = status
+		if status == "active" {
+			s.byHash[hash] = p
+		}
+		s.mu.Unlock()
+		_ = maxReq
+		_ = maxTok
+		_ = maxAmt
 	}
 	return rows.Err()
 }
@@ -158,6 +292,9 @@ func (s *Store) AuthenticateBearer(header string) (entity.Principal, error) {
 	defer s.mu.RUnlock()
 	p, ok := s.byHash[HashKey(plain)]
 	if !ok {
+		return entity.Principal{}, errs.ErrInvalidAPIKey
+	}
+	if st := s.status[p.KeyID]; st != "" && st != "active" {
 		return entity.Principal{}, errs.ErrInvalidAPIKey
 	}
 	if !p.ExpiresAt.IsZero() && time.Now().After(p.ExpiresAt) {

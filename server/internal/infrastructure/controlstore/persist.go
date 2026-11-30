@@ -135,10 +135,10 @@ SELECT id, tenant_id, name, max_requests, max_tokens, created_at FROM projects O
 		m.mu.Lock()
 		m.projects = loaded
 		m.mu.Unlock()
-		if m.onBudget != nil {
+				if m.onBudget != nil {
 			for _, p := range loaded {
 				if p.MaxRequests > 0 || p.MaxTokens > 0 {
-					m.onBudget("project:"+p.ID, p.MaxRequests, p.MaxTokens)
+					m.onBudget("project:"+p.ID, p.MaxRequests, p.MaxTokens, 0)
 				}
 			}
 		}
@@ -148,21 +148,58 @@ SELECT id, tenant_id, name, max_requests, max_tokens, created_at FROM projects O
 
 func (m *Memory) loadKeyViews(ctx context.Context) error {
 	rows, err := m.db.QueryContext(ctx, `
-SELECT id, tenant_id, COALESCE(project_id,''), name, prefix, status, created_at FROM api_keys ORDER BY created_at DESC`)
+SELECT id, tenant_id, COALESCE(project_id,''), name, prefix, status, created_at,
+  COALESCE(max_requests,0), COALESCE(max_tokens,0), COALESCE(max_amount_micro,0),
+  COALESCE(allowed_models::text,'[]'), COALESCE(allowed_ips::text,'[]'), expires_at
+FROM api_keys ORDER BY created_at DESC`)
 	if err != nil {
-		return err
+		rows, err = m.db.QueryContext(ctx, `
+SELECT id, tenant_id, COALESCE(project_id,''), name, prefix, status, created_at FROM api_keys ORDER BY created_at DESC`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var loaded []entity.APIKeyView
+		for rows.Next() {
+			var (
+				k       entity.APIKeyView
+				created time.Time
+			)
+			if err := rows.Scan(&k.ID, &k.TenantID, &k.ProjectID, &k.Name, &k.Prefix, &k.Status, &created); err != nil {
+				return err
+			}
+			k.CreatedAt = created.UTC().Format(time.RFC3339)
+			loaded = append(loaded, k)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(loaded) > 0 {
+			m.mu.Lock()
+			m.keys = loaded
+			m.mu.Unlock()
+		}
+		return nil
 	}
 	defer rows.Close()
 	var loaded []entity.APIKeyView
 	for rows.Next() {
 		var (
-			k       entity.APIKeyView
-			created time.Time
+			k                 entity.APIKeyView
+			created           time.Time
+			modelsJSON, ipsJSON string
+			exp               sql.NullTime
 		)
-		if err := rows.Scan(&k.ID, &k.TenantID, &k.ProjectID, &k.Name, &k.Prefix, &k.Status, &created); err != nil {
+		if err := rows.Scan(&k.ID, &k.TenantID, &k.ProjectID, &k.Name, &k.Prefix, &k.Status, &created,
+			&k.MaxRequests, &k.MaxTokens, &k.MaxAmountMicro, &modelsJSON, &ipsJSON, &exp); err != nil {
 			return err
 		}
 		k.CreatedAt = created.UTC().Format(time.RFC3339)
+		_ = json.Unmarshal([]byte(modelsJSON), &k.AllowedModels)
+		_ = json.Unmarshal([]byte(ipsJSON), &k.AllowedIPs)
+		if exp.Valid {
+			k.ExpiresAt = exp.Time.UTC().Format(time.RFC3339)
+		}
 		loaded = append(loaded, k)
 	}
 	if err := rows.Err(); err != nil {

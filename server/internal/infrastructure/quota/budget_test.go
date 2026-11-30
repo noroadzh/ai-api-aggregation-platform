@@ -45,3 +45,16 @@ func TestBudgetProjectScope(t *testing.T) {
 		t.Fatal("tenant unlimited")
 	}
 }
+
+func TestBudgetKeyAmountCap(t *testing.T) {
+	b := NewBudget(nil)
+	scope := KeyScope("k1")
+	b.SetLimitsFull(scope, 0, 0, 1000)
+	if !b.Allow(scope, 10) {
+		t.Fatal("allow before spend")
+	}
+	b.CommitFull(scope, 10, 1000)
+	if b.Allow(scope, 1) {
+		t.Fatal("amount cap")
+	}
+}

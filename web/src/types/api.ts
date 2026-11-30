@@ -20,8 +20,18 @@ export type ApiKey = {
   name: string
   prefix: string
   project_id?: string
-  status: 'active' | 'revoked' | string
+  status: 'active' | 'disabled' | 'revoked' | string
   created_at: string
+  max_requests: number
+  max_tokens: number
+  max_amount_micro: number
+  allowed_models?: string[]
+  allowed_ips?: string[]
+  expires_at?: string
+  used_requests: number
+  used_tokens: number
+  used_amount_micro: number
+  last_used_at?: string
 }
 
 export type Project = {

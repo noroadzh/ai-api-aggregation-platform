@@ -46,13 +46,36 @@ type ModelAliasView struct {
 }
 
 type APIKeyView struct {
-	ID        string `json:"id"`
-	TenantID  string `json:"tenant_id"`
-	ProjectID string `json:"project_id,omitempty"`
-	Name      string `json:"name"`
-	Prefix    string `json:"prefix"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"created_at"`
+	ID              string   `json:"id"`
+	TenantID        string   `json:"tenant_id"`
+	ProjectID       string   `json:"project_id,omitempty"`
+	Name            string   `json:"name"`
+	Prefix          string   `json:"prefix"`
+	Status          string   `json:"status"` // active | disabled | revoked
+	CreatedAt       string   `json:"created_at"`
+	MaxRequests     int64    `json:"max_requests"`
+	MaxTokens       int64    `json:"max_tokens"`
+	MaxAmountMicro  int64    `json:"max_amount_micro"`
+	AllowedModels   []string `json:"allowed_models,omitempty"`
+	AllowedIPs      []string `json:"allowed_ips,omitempty"`
+	ExpiresAt       string   `json:"expires_at,omitempty"` // RFC3339
+	UsedRequests    int64    `json:"used_requests"`
+	UsedTokens      int64    `json:"used_tokens"`
+	UsedAmountMicro int64    `json:"used_amount_micro"`
+	LastUsedAt      string   `json:"last_used_at,omitempty"`
+}
+
+// APIKeyWrite is create/update payload for key governance (NewAPI-like controls).
+type APIKeyWrite struct {
+	Name           string   `json:"name"`
+	ProjectID      string   `json:"project_id"`
+	MaxRequests    int64    `json:"max_requests"`
+	MaxTokens      int64    `json:"max_tokens"`
+	MaxAmountMicro int64    `json:"max_amount_micro"`
+	AllowedModels  []string `json:"allowed_models"`
+	AllowedIPs     []string `json:"allowed_ips"`
+	ExpiresAt      string   `json:"expires_at"`
+	Status         string   `json:"status"` // active | disabled (update only)
 }
 
 // Project is a tenant-scoped cost/quota unit (F-04 / X-03).

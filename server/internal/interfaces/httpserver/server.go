@@ -43,8 +43,9 @@ type Server struct {
 	}
 	Budget interface {
 		Enabled() bool
-		Allow(tenantID string, estimateTokens int) bool
-		Commit(tenantID string, actualTokens int)
+		Allow(scopeID string, estimateTokens int) bool
+		Commit(scopeID string, actualTokens int)
+		CommitFull(scopeID string, actualTokens int, amountMicro int64)
 	}
 	Safety interface {
 		Check(ctx context.Context, tenantID, keyID, model string, texts []string) error
@@ -241,15 +242,18 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	estimate := chat.EstimateTokens(req)
-	budgetScope := quotaScope(p)
-	if s.Budget != nil && s.Budget.Enabled() && !s.Budget.Allow(budgetScope, estimate) {
-		s.alert(entity.AlertEvent{
-			Type: "insufficient_quota", Severity: "warning", Message: "request/token budget exceeded",
-			TenantID: p.TenantID, KeyID: p.KeyID,
-			Meta: map[string]any{"project_id": p.ProjectID, "scope": budgetScope},
-		})
-		writeErr(w, http.StatusPaymentRequired, "insufficient_quota", "request or token budget exceeded")
-		return
+	if s.Budget != nil && s.Budget.Enabled() {
+		for _, scope := range budgetScopes(p) {
+			if !s.Budget.Allow(scope, estimate) {
+				s.alert(entity.AlertEvent{
+					Type: "insufficient_quota", Severity: "warning", Message: "request/token budget exceeded",
+					TenantID: p.TenantID, KeyID: p.KeyID,
+					Meta: map[string]any{"project_id": p.ProjectID, "scope": scope},
+				})
+				writeErr(w, http.StatusPaymentRequired, "insufficient_quota", "request or token budget exceeded")
+				return
+			}
+		}
 	}
 	if s.Safety != nil {
 		texts := make([]string, 0, len(req.Messages))
@@ -341,7 +345,9 @@ func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
 		actual = estimate
 	}
 	if s.Budget != nil && rec.Status == "success" {
-		s.Budget.Commit(quotaScope(p), actual)
+		for _, scope := range budgetScopes(p) {
+			s.Budget.CommitFull(scope, actual, rec.SellMicro)
+		}
 	}
 	if rec.Status == "success" && rec.SellMicro != 0 {
 		if s.Ctrl != nil && s.Ctrl.Users != nil {
@@ -360,11 +366,18 @@ func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
 	}
 }
 
-func quotaScope(p entity.Principal) string {
-	if p.ProjectID != "" {
-		return "project:" + p.ProjectID
+func budgetScopes(p entity.Principal) []string {
+	out := make([]string, 0, 3)
+	if p.TenantID != "" {
+		out = append(out, p.TenantID)
 	}
-	return p.TenantID
+	if p.ProjectID != "" {
+		out = append(out, "project:"+p.ProjectID)
+	}
+	if p.KeyID != "" {
+		out = append(out, "key:"+p.KeyID)
+	}
+	return out
 }
 
 func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, reqID string, p entity.Principal, req entity.ChatRequest, estimate int) {

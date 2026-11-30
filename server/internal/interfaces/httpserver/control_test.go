@@ -285,7 +285,8 @@ func TestTenantProjectAndKeyBinding(t *testing.T) {
 		t.Fatalf("proj=%v", proj)
 	}
 
-	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/tenant/keys", bytes.NewBufferString(`{"name":"bound","project_id":"`+pid+`"}`))
+	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/tenant/keys", bytes.NewBufferString(
+		`{"name":"bound","project_id":"`+pid+`","max_tokens":100,"allowed_models":["gpt-demo"]}`))
 	req2.Header.Set("Authorization", "Bearer "+tok)
 	req2.Header.Set("Content-Type", "application/json")
 	res2, err := http.DefaultClient.Do(req2)
@@ -301,6 +302,24 @@ func TestTenantProjectAndKeyBinding(t *testing.T) {
 	key, _ := body["key"].(map[string]any)
 	if key["project_id"] != pid {
 		t.Fatalf("key=%v", body)
+	}
+	kid, _ := key["id"].(string)
+	reqPatch, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/tenant/keys/"+kid,
+		bytes.NewBufferString(`{"name":"bound2","max_tokens":50,"status":"disabled"}`))
+	reqPatch.Header.Set("Authorization", "Bearer "+tok)
+	reqPatch.Header.Set("Content-Type", "application/json")
+	resPatch, err := http.DefaultClient.Do(reqPatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resPatch.Body.Close()
+	if resPatch.StatusCode != 200 {
+		t.Fatalf("patch %d", resPatch.StatusCode)
+	}
+	var patched map[string]any
+	_ = json.NewDecoder(resPatch.Body).Decode(&patched)
+	if patched["status"] != "disabled" || patched["max_tokens"] != float64(50) {
+		t.Fatalf("patched=%v", patched)
 	}
 
 	req3, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/tenant/exports/cost-by-project.csv", nil)

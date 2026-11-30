@@ -30,4 +30,12 @@
 |---|---|
 | 优先级 | P1 |
 | 自动化 | `control_test.go` → `TestTenantProjectAndKeyBinding` |
-| 期望 | 创建项目 → Key 绑定 project_id → 成本分摊 CSV 可导出 |
+| 期望 | 创建项目 → Key 绑定 project_id/额度/模型 → PATCH 停用 → 成本分摊 CSV 可导出 |
+
+### IT-CONTROL-05 令牌治理（统计+管控）
+
+| 项 | 内容 |
+|---|---|
+| 优先级 | P1 |
+| 自动化 | 同上 + `UT-QUOTA` `TestBudgetKeyAmountCap` |
+| 期望 | 列表含 used_*；Key 级请求/Token/金额上限拦截；启停/模型/IP/过期可配 |

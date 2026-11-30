@@ -109,6 +109,48 @@ func (s *Service) PriceBook() entity.PriceBook {
 	return s.Prices
 }
 
+func (s *Service) Keys(tenantID string) []entity.APIKeyView {
+	keys := s.Store.ListKeys(tenantID)
+	if s.Meter == nil {
+		return keys
+	}
+	type agg struct {
+		req, tok int64
+		amt      int64
+		last     string
+	}
+	byKey := map[string]*agg{}
+	for _, r := range s.Meter.List(tenantID) {
+		if r.KeyID == "" {
+			continue
+		}
+		a := byKey[r.KeyID]
+		if a == nil {
+			a = &agg{}
+			byKey[r.KeyID] = a
+		}
+		a.req++
+		a.tok += int64(r.PromptTokens + r.CompletionTokens)
+		if r.Status == "success" {
+			a.amt += r.SellMicro
+		}
+		if r.CreatedAt != "" && r.CreatedAt > a.last {
+			a.last = r.CreatedAt
+		}
+	}
+	out := make([]entity.APIKeyView, len(keys))
+	for i, k := range keys {
+		out[i] = k
+		if a := byKey[k.ID]; a != nil {
+			out[i].UsedRequests = a.req
+			out[i].UsedTokens = a.tok
+			out[i].UsedAmountMicro = a.amt
+			out[i].LastUsedAt = a.last
+		}
+	}
+	return out
+}
+
 func (s *Service) Usage(tenantID string) entity.UsageSummaryView {
 	rows := s.Meter.List(tenantID)
 	sum := entity.UsageSummaryView{Currency: "USD", AmountMicro: 0}
