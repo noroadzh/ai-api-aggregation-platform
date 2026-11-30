@@ -12,24 +12,30 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 )
 
+const DefaultTenantID = "tenant_default"
+
 type Memory struct {
-	mu         sync.RWMutex
-	mode       string
-	users      []entity.ConsoleUser
-	sessions   map[string]entity.Session
-	channels   []entity.Channel
-	names      map[string]string
-	aliases    []entity.ModelAlias
-	aliasMeta  map[string]string
-	keys       []entity.APIKeyView
-	invoices   []entity.Invoice
-	keysAuth   *authn.Store
-	onChange   func()
+	mu        sync.RWMutex
+	mode      string
+	users     []entity.ConsoleUser
+	sessions  map[string]entity.Session
+	channels  []entity.Channel
+	names     map[string]string
+	aliases   []entity.ModelAlias
+	aliasMeta map[string]string
+	keys      []entity.APIKeyView
+	invoices  []entity.Invoice
+	keysAuth  *authn.Store
+	onChange  func()
 }
 
 func NewMemory(cfg *conf.File, keysAuth *authn.Store, onChange func()) *Memory {
+	mode := cfg.Deployment.Mode
+	if mode == "" {
+		mode = "private"
+	}
 	m := &Memory{
-		mode:      cfg.Deployment.Mode,
+		mode:      mode,
 		sessions:  make(map[string]entity.Session),
 		names:     make(map[string]string),
 		aliasMeta: make(map[string]string),
@@ -41,14 +47,21 @@ func NewMemory(cfg *conf.File, keysAuth *authn.Store, onChange func()) *Memory {
 		if role != entity.RoleOperator && role != entity.RoleTenant {
 			continue
 		}
+		tid := u.TenantID
+		if role == entity.RoleTenant {
+			tid = m.normalizeTenantID(tid)
+			if mode == "saas" && tid == "" {
+				continue // skip invalid SaaS tenant users
+			}
+		}
 		m.users = append(m.users, entity.ConsoleUser{
-			Username: u.Username, Password: u.Password, Role: role, TenantID: u.TenantID,
+			Username: u.Username, Password: u.Password, Role: role, TenantID: tid,
 		})
 	}
 	if len(m.users) == 0 {
 		m.users = []entity.ConsoleUser{
 			{Username: "admin", Password: "admin-demo", Role: entity.RoleOperator, TenantID: "platform"},
-			{Username: "tenant", Password: "tenant-demo", Role: entity.RoleTenant, TenantID: "tenant_default"},
+			{Username: "tenant", Password: "tenant-demo", Role: entity.RoleTenant, TenantID: DefaultTenantID},
 		}
 	}
 	m.channels = cfg.DomainChannels()
@@ -64,16 +77,31 @@ func NewMemory(cfg *conf.File, keysAuth *authn.Store, onChange func()) *Memory {
 		if prefix == "" && len(k.Key) >= 7 {
 			prefix = k.Key[:7]
 		}
+		tid := m.normalizeTenantID(k.TenantID)
+		if tid == "" {
+			tid = DefaultTenantID
+		}
 		m.keys = append(m.keys, entity.APIKeyView{
-			ID: k.ID, Name: k.ID, Prefix: prefix, Status: "active",
+			ID: k.ID, TenantID: tid, Name: k.ID, Prefix: prefix, Status: "active",
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		})
 	}
+	seedTenant := DefaultTenantID
 	m.invoices = []entity.Invoice{
-		{ID: "inv_202611", Period: "2026-11", Currency: "USD", AmountMicro: 12_450_000, Status: "issued"},
-		{ID: "inv_202610", Period: "2026-10", Currency: "USD", AmountMicro: 9_870_000, Status: "paid"},
+		{ID: "inv_202611", TenantID: seedTenant, Period: "2026-11", Currency: "USD", AmountMicro: 12_450_000, Status: "issued"},
+		{ID: "inv_202610", TenantID: seedTenant, Period: "2026-10", Currency: "USD", AmountMicro: 9_870_000, Status: "paid"},
 	}
 	return m
+}
+
+func (m *Memory) normalizeTenantID(id string) string {
+	if id != "" {
+		return id
+	}
+	if m.mode == "saas" {
+		return ""
+	}
+	return DefaultTenantID
 }
 
 func (m *Memory) notify() {
@@ -93,6 +121,9 @@ func (m *Memory) Login(username, password string, want entity.ConsoleRole) (enti
 	defer m.mu.Unlock()
 	for _, u := range m.users {
 		if u.Username == username && u.Password == password && u.Role == want {
+			if want == entity.RoleTenant && u.TenantID == "" {
+				return entity.Session{}, fmt.Errorf("invalid_credentials")
+			}
 			tok, err := randomToken()
 			if err != nil {
 				return entity.Session{}, err
@@ -168,10 +199,20 @@ func (m *Memory) ListAliases() []entity.ModelAliasView {
 func (m *Memory) ListKeys(tenantID string) []entity.APIKeyView {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return append([]entity.APIKeyView(nil), m.keys...)
+	out := make([]entity.APIKeyView, 0, len(m.keys))
+	for _, k := range m.keys {
+		if k.TenantID == tenantID {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 func (m *Memory) CreateKey(tenantID, name string) (entity.APIKeyView, string, error) {
+	tid := m.normalizeTenantID(tenantID)
+	if tid == "" {
+		return entity.APIKeyView{}, "", fmt.Errorf("tenant_required")
+	}
 	plain, err := randomToken()
 	if err != nil {
 		return entity.APIKeyView{}, "", err
@@ -183,23 +224,23 @@ func (m *Memory) CreateKey(tenantID, name string) (entity.APIKeyView, string, er
 		prefix = prefix[:7]
 	}
 	view := entity.APIKeyView{
-		ID: id, Name: name, Prefix: prefix, Status: "active",
+		ID: id, TenantID: tid, Name: name, Prefix: prefix, Status: "active",
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	m.mu.Lock()
 	m.keys = append([]entity.APIKeyView{view}, m.keys...)
 	m.mu.Unlock()
 	if m.keysAuth != nil {
-		m.keysAuth.Register(id, tenantID, plain, prefix)
+		m.keysAuth.Register(id, tid, plain, prefix)
 	}
 	return view, plain, nil
 }
 
-func (m *Memory) RevokeKey(id string) bool {
+func (m *Memory) RevokeKey(tenantID, id string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.keys {
-		if m.keys[i].ID == id {
+		if m.keys[i].ID == id && m.keys[i].TenantID == tenantID {
 			m.keys[i].Status = "revoked"
 			if m.keysAuth != nil {
 				m.keysAuth.Revoke(id)
@@ -210,17 +251,26 @@ func (m *Memory) RevokeKey(id string) bool {
 	return false
 }
 
-func (m *Memory) ListInvoices(_ string) []entity.Invoice {
+func (m *Memory) ListInvoices(tenantID string) []entity.Invoice {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return append([]entity.Invoice(nil), m.invoices...)
+	out := make([]entity.Invoice, 0, len(m.invoices))
+	for _, inv := range m.invoices {
+		if inv.TenantID == tenantID {
+			out = append(out, inv)
+		}
+	}
+	return out
 }
 
 func (m *Memory) UpsertInvoice(inv entity.Invoice) {
+	if inv.TenantID == "" {
+		inv.TenantID = DefaultTenantID
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.invoices {
-		if m.invoices[i].Period == inv.Period {
+		if m.invoices[i].Period == inv.Period && m.invoices[i].TenantID == inv.TenantID {
 			m.invoices[i] = inv
 			return
 		}
@@ -235,6 +285,10 @@ func (m *Memory) DeploymentMode() string {
 		return "private"
 	}
 	return m.mode
+}
+
+func (m *Memory) IsolationStrict() bool {
+	return m.DeploymentMode() == "saas"
 }
 
 func randomToken() (string, error) {

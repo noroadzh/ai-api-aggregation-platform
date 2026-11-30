@@ -68,7 +68,7 @@ func (s *Service) RebuildInvoice(tenantID, period string) entity.Invoice {
 		}
 	}
 	inv := entity.Invoice{
-		ID: "inv_" + period + "_" + tenantID,
+		ID: "inv_" + period + "_" + tenantID, TenantID: tenantID,
 		Period: period, Currency: currency, AmountMicro: total, Status: "issued",
 	}
 	s.Store.UpsertInvoice(inv)

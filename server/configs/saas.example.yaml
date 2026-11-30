@@ -1,0 +1,105 @@
+# SaaS multi-tenant pack (ADR 0001). Every tenant user/key MUST carry tenant_id.
+listen_addr: ":8080"
+
+deployment:
+  mode: saas
+
+# Optional persistence (ADR 0004). Omit to keep in-memory meter/limiter.
+# postgres:
+#   dsn: "postgres://aigw:aigw_dev_change_me@127.0.0.1:5432/aigw?sslmode=disable"
+# redis:
+#   addr: "127.0.0.1:6379"
+rate_limit:
+  rpm: 120
+  tpm: 200000
+
+# Per-tenant prepaid balances (micro).
+tenants:
+  - id: tenant_alpha
+    balance_micro: 100000000 # 100.00 USD
+    currency: USD
+  - id: tenant_beta
+    balance_micro: 50000000
+    currency: USD
+
+# Sell price book (micro per 1K tokens). See docs/01 计费货币与汇兑口径.
+price_book:
+  id: pb_default
+  version: v1
+  items:
+    - model: gpt-demo
+      currency: USD
+      prompt_micro_per_1k: 500
+      completion_micro_per_1k: 1500
+    - model: claude-demo
+      currency: USD
+      prompt_micro_per_1k: 800
+      completion_micro_per_1k: 2400
+    - model: multi-demo
+      currency: USD
+      prompt_micro_per_1k: 500
+      completion_micro_per_1k: 1500
+
+# Console demo users (control plane). Replace in real deployments.
+console_users:
+  - username: admin
+    password: admin-demo
+    role: operator
+    tenant_id: platform
+  - username: alpha
+    password: alpha-demo
+    role: tenant
+    tenant_id: tenant_alpha
+  - username: beta
+    password: beta-demo
+    role: tenant
+    tenant_id: tenant_beta
+
+# Demo keys — replace in real deployments. Loaded into memory and hashed; do not commit production secrets.
+api_keys:
+  - id: key_alpha
+    tenant_id: tenant_alpha
+    key: sk-alpha-local-change-me
+    prefix: sk-alph
+  - id: key_beta
+    tenant_id: tenant_beta
+    key: sk-beta-local-change-me
+    prefix: sk-beta
+
+model_aliases:
+  - alias: gpt-demo
+    channels: [ch_openai]
+  - alias: claude-demo
+    channels: [ch_anthropic]
+  - alias: multi-demo
+    channels: [ch_openai_primary, ch_openai_backup]
+
+channels:
+  - id: ch_openai
+    provider: openai
+    base_url: https://api.openai.com
+    api_key: sk-upstream-openai-placeholder
+    weight: 100
+    priority: 10
+    enabled: true
+  - id: ch_anthropic
+    provider: anthropic
+    base_url: https://api.anthropic.com
+    api_key: sk-upstream-anthropic-placeholder
+    weight: 100
+    priority: 10
+    enabled: true
+  - id: ch_openai_primary
+    provider: openai
+    base_url: https://api.openai.com
+    api_key: sk-upstream-openai-placeholder
+    weight: 100
+    priority: 10
+    enabled: true
+  - id: ch_openai_backup
+    provider: openai
+    base_url: https://api.openai.com
+    api_key: sk-upstream-openai-placeholder
+    weight: 100
+    priority: 1
+    enabled: true

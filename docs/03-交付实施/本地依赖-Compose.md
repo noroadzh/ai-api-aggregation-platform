@@ -41,7 +41,13 @@ curl -s http://127.0.0.1:8080/readyz   # 依赖就绪 → ok
 
 未配置 `postgres.dsn` / `redis.addr` 时：用量与限流仍为内存；`/readyz` 直接 200。
 
+## 双形态
+
+- 私有化样例：`server/configs/private.example.yaml`
+- SaaS 样例：`server/configs/saas.example.yaml`
+- 说明：[双形态部署.md](./双形态部署.md)
+
 ## 现状边界
 
-- **已接线：** usage → PG；RPM 限流 → Redis（或内存）；`/readyz`
-- **仍内存：** 控制面会话、渠道、Key 元数据（下一 change 再迁库）
+- **已接线：** usage → PG；RPM+TPM 限流 → Redis（或内存）；余额熔断（可选）；`/readyz`；租户硬隔离（控制面谓词）
+- **仍内存：** 控制面会话、渠道、Key 元数据（后续 change 再迁库）

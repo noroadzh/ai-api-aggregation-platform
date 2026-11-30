@@ -10,6 +10,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/catalog"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/chat"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/control"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
@@ -20,16 +21,25 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/interfaces/httpserver"
 )
 
-func buildWithControl(t *testing.T) *httptest.Server {
+func buildWithControlCfg(t *testing.T, cfg *conf.File) *httptest.Server {
 	t.Helper()
-	cfg := &conf.File{
-		APIKeys:      []conf.APIKeyPlain{{ID: "k1", TenantID: "t1", Key: "sk-test", Prefix: "sk-te"}},
-		ModelAliases: []conf.ModelAlias{{Alias: "gpt-demo", Channels: []string{"c1"}}},
-		Channels:     []conf.Channel{{ID: "c1", Provider: "openai", BaseURL: "http://x", APIKey: "up", Weight: 1, Priority: 1, Enabled: true}},
-		ConsoleUsers: []conf.ConsoleUser{
+	if cfg == nil {
+		cfg = &conf.File{}
+	}
+	if len(cfg.APIKeys) == 0 {
+		cfg.APIKeys = []conf.APIKeyPlain{{ID: "k1", TenantID: "t1", Key: "sk-test", Prefix: "sk-te"}}
+	}
+	if len(cfg.ModelAliases) == 0 {
+		cfg.ModelAliases = []conf.ModelAlias{{Alias: "gpt-demo", Channels: []string{"c1"}}}
+	}
+	if len(cfg.Channels) == 0 {
+		cfg.Channels = []conf.Channel{{ID: "c1", Provider: "openai", BaseURL: "http://x", APIKey: "up", Weight: 1, Priority: 1, Enabled: true}}
+	}
+	if len(cfg.ConsoleUsers) == 0 {
+		cfg.ConsoleUsers = []conf.ConsoleUser{
 			{Username: "admin", Password: "admin-demo", Role: "operator", TenantID: "platform"},
 			{Username: "tenant", Password: "tenant-demo", Role: "tenant", TenantID: "t1"},
-		},
+		}
 	}
 	auth := authn.NewStore(cfg.APIKeys)
 	router := routing.New(cfg.DomainAliases(), cfg.DomainChannels(), nil)
@@ -44,6 +54,38 @@ func buildWithControl(t *testing.T) *httptest.Server {
 	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
 	srv := httpserver.New(auth, chat.New(router, reg, meter, prices), catalog.New(cfg.DomainAliases()), meter, ctrl, nil)
 	return httptest.NewServer(srv.Handler())
+}
+
+func buildWithControl(t *testing.T) *httptest.Server {
+	return buildWithControlCfg(t, &conf.File{
+		APIKeys:      []conf.APIKeyPlain{{ID: "k1", TenantID: "t1", Key: "sk-test", Prefix: "sk-te"}},
+		ModelAliases: []conf.ModelAlias{{Alias: "gpt-demo", Channels: []string{"c1"}}},
+		Channels:     []conf.Channel{{ID: "c1", Provider: "openai", BaseURL: "http://x", APIKey: "up", Weight: 1, Priority: 1, Enabled: true}},
+		ConsoleUsers: []conf.ConsoleUser{
+			{Username: "admin", Password: "admin-demo", Role: "operator", TenantID: "platform"},
+			{Username: "tenant", Password: "tenant-demo", Role: "tenant", TenantID: "t1"},
+		},
+	})
+}
+
+func loginToken(t *testing.T, ts *httptest.Server, path, user, pass string) string {
+	t.Helper()
+	res, err := http.Post(ts.URL+path, "application/json", bytes.NewBufferString(`{"username":"`+user+`","password":"`+pass+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("login %s %d", user, res.StatusCode)
+	}
+	var login struct {
+		Token string `json:"token"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&login)
+	if login.Token == "" {
+		t.Fatal("empty token")
+	}
+	return login.Token
 }
 
 func TestAdminLoginAndListChannels(t *testing.T) {
@@ -156,4 +198,128 @@ func TestTenantRebuildInvoice(t *testing.T) {
 	if inv["status"] != "issued" {
 		t.Fatalf("status=%v", inv["status"])
 	}
+}
+
+func TestTenantKeyIsolation(t *testing.T) {
+	ts := buildWithControlCfg(t, &conf.File{
+		Deployment: conf.Deployment{Mode: "saas"},
+		APIKeys: []conf.APIKeyPlain{
+			{ID: "ka", TenantID: "ta", Key: "sk-a", Prefix: "sk-a"},
+			{ID: "kb", TenantID: "tb", Key: "sk-b", Prefix: "sk-b"},
+		},
+		ConsoleUsers: []conf.ConsoleUser{
+			{Username: "a", Password: "a-demo", Role: "tenant", TenantID: "ta"},
+			{Username: "b", Password: "b-demo", Role: "tenant", TenantID: "tb"},
+		},
+	})
+	defer ts.Close()
+
+	tokA := loginToken(t, ts, "/api/tenant/login", "a", "a-demo")
+	tokB := loginToken(t, ts, "/api/tenant/login", "b", "b-demo")
+
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/tenant/keys", nil)
+	req.Header.Set("Authorization", "Bearer "+tokA)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var keysA []map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&keysA)
+	if len(keysA) != 1 || keysA[0]["id"] != "ka" {
+		t.Fatalf("keysA=%v", keysA)
+	}
+
+	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/tenant/keys/kb/revoke", nil)
+	req2.Header.Set("Authorization", "Bearer "+tokA)
+	res2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != 404 {
+		t.Fatalf("cross revoke status=%d", res2.StatusCode)
+	}
+
+	req3, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/tenant/keys", nil)
+	req3.Header.Set("Authorization", "Bearer "+tokB)
+	res3, err := http.DefaultClient.Do(req3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res3.Body.Close()
+	var keysB []map[string]any
+	_ = json.NewDecoder(res3.Body).Decode(&keysB)
+	if len(keysB) != 1 || keysB[0]["status"] != "active" {
+		t.Fatalf("keysB=%v", keysB)
+	}
+}
+
+func TestAdminDeploymentMode(t *testing.T) {
+	ts := buildWithControlCfg(t, &conf.File{
+		Deployment:   conf.Deployment{Mode: "saas"},
+		APIKeys:      []conf.APIKeyPlain{{ID: "k1", TenantID: "t1", Key: "sk-test", Prefix: "sk-te"}},
+		ConsoleUsers: []conf.ConsoleUser{{Username: "admin", Password: "admin-demo", Role: "operator", TenantID: "platform"}},
+	})
+	defer ts.Close()
+
+	tok := loginToken(t, ts, "/api/admin/login", "admin", "admin-demo")
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/admin/deployment", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var body map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&body)
+	if body["mode"] != "saas" {
+		t.Fatalf("mode=%v", body["mode"])
+	}
+	if body["isolation_strict"] != true {
+		t.Fatalf("strict=%v", body["isolation_strict"])
+	}
+}
+
+func TestUsageIsolation(t *testing.T) {
+	cfg := &conf.File{
+		Deployment: conf.Deployment{Mode: "saas"},
+		APIKeys:    []conf.APIKeyPlain{{ID: "k1", TenantID: "ta", Key: "sk-a", Prefix: "sk-a"}},
+		ConsoleUsers: []conf.ConsoleUser{
+			{Username: "a", Password: "a-demo", Role: "tenant", TenantID: "ta"},
+			{Username: "b", Password: "b-demo", Role: "tenant", TenantID: "tb"},
+		},
+	}
+	auth := authn.NewStore(cfg.APIKeys)
+	router := routing.New(nil, nil, nil)
+	store := controlstore.NewMemory(cfg, auth, nil)
+	meter := metering.NewMemory()
+	meter.Emit(entityUsage("r1", "ta"))
+	meter.Emit(entityUsage("r2", "tb"))
+	prices := cfg.DomainPriceBook()
+	ctrl := control.New(store, meter, prices)
+	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
+	srv := httpserver.New(auth, chat.New(router, reg, meter, prices), catalog.New(nil), meter, ctrl, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	tokA := loginToken(t, ts, "/api/tenant/login", "a", "a-demo")
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/tenant/usage", nil)
+	req.Header.Set("Authorization", "Bearer "+tokA)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var summary struct {
+		RequestCount int `json:"request_count"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&summary)
+	if summary.RequestCount != 1 {
+		t.Fatalf("count=%d", summary.RequestCount)
+	}
+}
+
+func entityUsage(id, tenant string) entity.UsageRecord {
+	return entity.UsageRecord{RequestID: id, TenantID: tenant, Status: "success", SellMicro: 100}
 }

@@ -14,6 +14,7 @@ export function OverviewPanel() {
   const [channelCount, setChannelCount] = useState<string>('—')
   const [usageCount, setUsageCount] = useState<string>('—')
   const [balanceLabel, setBalanceLabel] = useState<string>('—')
+  const [deployMode, setDeployMode] = useState<string>('—')
 
   useEffect(() => {
     let cancelled = false
@@ -46,6 +47,14 @@ export function OverviewPanel() {
         .get<UsageSummary>('/api/admin/usage')
         .then((u) => {
           if (!cancelled) setUsageCount(String(u.request_count))
+        })
+        .catch(() => undefined)
+      api
+        .get<{ mode: string; isolation_strict: boolean }>('/api/admin/deployment')
+        .then((d) => {
+          if (!cancelled) {
+            setDeployMode(d.isolation_strict ? `${d.mode} · 硬隔离` : d.mode)
+          }
         })
         .catch(() => undefined)
     } else {
@@ -85,10 +94,16 @@ export function OverviewPanel() {
           {healthError ? <p className={styles.hint}>{healthError}</p> : <Badge tone="success">/healthz</Badge>}
         </div>
         {role === 'operator' ? (
-          <div className={styles.metric}>
-            <span>启用渠道</span>
-            <strong>{channelCount}</strong>
-          </div>
+          <>
+            <div className={styles.metric}>
+              <span>部署形态</span>
+              <strong>{deployMode}</strong>
+            </div>
+            <div className={styles.metric}>
+              <span>启用渠道</span>
+              <strong>{channelCount}</strong>
+            </div>
+          </>
         ) : (
           <div className={styles.metric}>
             <span>余额</span>

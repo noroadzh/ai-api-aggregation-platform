@@ -1,7 +1,7 @@
 listen_addr: ":8080"
 
 deployment:
-  mode: private # saas | private (ADR 0001); SaaS hard isolation lands in P5
+  mode: private # saas | private — see private.example.yaml / saas.example.yaml
 
 # Optional persistence (ADR 0004). Omit to keep in-memory meter/limiter.
 # postgres:

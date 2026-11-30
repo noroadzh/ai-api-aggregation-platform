@@ -134,6 +134,10 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	view, plain, err := s.Ctrl.Store.CreateKey(sess.TenantID, body.Name)
 	if err != nil {
+		if err.Error() == "tenant_required" {
+			writeErr(w, http.StatusBadRequest, "tenant_required", "tenant_id required in saas mode")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
@@ -141,8 +145,9 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
 	id := r.PathValue("id")
-	if !s.Ctrl.Store.RevokeKey(id) {
+	if !s.Ctrl.Store.RevokeKey(sess.TenantID, id) {
 		writeErr(w, http.StatusNotFound, "not_found", "key not found")
 		return
 	}
@@ -205,5 +210,10 @@ func (s *Server) handlePriceBooks(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleDeployment(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"mode": s.Ctrl.Store.DeploymentMode()})
+	mode := s.Ctrl.Store.DeploymentMode()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mode":             mode,
+		"isolation":        "tenant_id",
+		"isolation_strict": mode == "saas",
+	})
 }

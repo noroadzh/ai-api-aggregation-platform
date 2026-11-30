@@ -20,7 +20,8 @@
 | 企业分层（Go） | 已落地 | [ADR 0002](./docs/adr/0002-enterprise-go-layers.md) |
 | 控制台 M2 + 控制面 API | P1 已接线 | 登录/渠道/别名/Keys/用量/账单调 `/api/*`；change：`openspec/changes/control-plane-console-mvp/` |
 | PG/Redis | 可选接线 | Compose + 迁移；配置 `postgres.dsn` / `redis.addr` 后用量落库、RPM 走 Redis；见 [`docs/03-交付实施/本地依赖-Compose.md`](./docs/03-交付实施/本地依赖-Compose.md) |
-| 完整出账 / 限流 / 双形态 / 运营 | 未做 | 见 [`.cursor/plan/20261130-full-product-roadmap.md`](./.cursor/plan/20261130-full-product-roadmap.md) |
+| 价目批价 / 配额限流 / 双形态 | 已做 MVP | P3–P5；见 roadmap；形态样例 `configs/private|saas.example.yaml`，手册 [`docs/03-交付实施/双形态部署.md`](./docs/03-交付实施/双形态部署.md) |
+| 运营可观测（审计/告警/对账） | 未做 | P6，见 roadmap |
 
 **数据面已具备：** OpenAI 兼容 Chat（含最小流式）、`/v1/models`、`/healthz`、API Key 鉴权、渠道路由与 failover、OpenAI/Anthropic 适配（单测 stub）、请求级用量内存记录、控制面演示登录与 CRUD 读接口。
 
@@ -70,7 +71,7 @@ cd web && npm install && npm run build && cd ..
 ```bash
 export PATH="$HOME/.local/go/bin:$PATH"   # 若 Go 装在用户目录
 cd server
-cp configs/gateway.example.yaml configs/gateway.local.yaml   # 本地改密钥，勿提交
+cp configs/private.example.yaml configs/gateway.local.yaml   # 或 saas.example.yaml；本地改密钥，勿提交
 # 编辑 gateway.local.yaml：替换 demo API Key 与上游 api_key
 go test ./...
 go run ./cmd/gateway -config configs/gateway.local.yaml -web ../web/dist

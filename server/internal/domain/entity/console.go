@@ -43,6 +43,7 @@ type ModelAliasView struct {
 
 type APIKeyView struct {
 	ID        string `json:"id"`
+	TenantID  string `json:"tenant_id"`
 	Name      string `json:"name"`
 	Prefix    string `json:"prefix"`
 	Status    string `json:"status"`
@@ -51,6 +52,7 @@ type APIKeyView struct {
 
 type Invoice struct {
 	ID          string `json:"id"`
+	TenantID    string `json:"tenant_id"`
 	Period      string `json:"period"`
 	Currency    string `json:"currency"`
 	AmountMicro int64  `json:"amount_micro"`
