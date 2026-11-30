@@ -14,6 +14,7 @@ const nav: NavItem[] = [
   { to: '/api-keys', label: 'API Keys', roles: ['tenant'] },
   { to: '/usage', label: '用量', roles: ['operator', 'tenant'] },
   { to: '/billing', label: '账单', roles: ['tenant'] },
+  { to: '/audit', label: '审计', roles: ['operator'] },
 ]
 
 export function AppShell() {

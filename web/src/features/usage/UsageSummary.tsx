@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import { Badge } from '../../components/ui/Badge'
+import { Button } from '../../components/ui/Button'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { PageCard } from '../../components/ui/PageCard'
 import { useAuth } from '../auth/AuthContext'
@@ -15,6 +16,7 @@ export function UsageSummary() {
   const { session } = useAuth()
   const [summary, setSummary] = useState<UsageSummaryType | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
 
   useEffect(() => {
     const path = session?.role === 'operator' ? '/api/admin/usage' : '/api/tenant/usage'
@@ -24,10 +26,32 @@ export function UsageSummary() {
       .catch((err: Error) => setError(err.message))
   }, [session?.role])
 
+  async function onExport() {
+    setExporting(true)
+    setError(null)
+    try {
+      const path =
+        session?.role === 'operator' ? '/api/admin/exports/usage.csv' : '/api/tenant/exports/usage.csv'
+      await api.download(path, 'usage-export.csv')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '导出失败')
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const rows = summary?.rows ?? []
 
   return (
-    <PageCard title="用量" description="来自 Gateway 内存计量；P2 将落库 PostgreSQL。">
+    <PageCard
+      title="用量"
+      description="计量明细；可导出 CSV 用于对账。"
+      actions={
+        <Button disabled={exporting} onClick={() => void onExport()}>
+          {exporting ? '导出中…' : '导出 CSV'}
+        </Button>
+      }
+    >
       {error ? <p className={styles.hint}>{error}</p> : null}
       {summary ? (
         <div className={styles.grid}>

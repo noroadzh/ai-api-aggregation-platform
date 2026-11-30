@@ -3,6 +3,7 @@ import { AppShell } from '../components/layout/AppShell'
 import { AuthProvider } from '../features/auth/AuthContext'
 import { RequireAuth } from '../features/auth/RequireAuth'
 import { ApiKeysPage } from '../pages/ApiKeysPage'
+import { AuditPage } from '../pages/AuditPage'
 import { BillingPage } from '../pages/BillingPage'
 import { ChannelsPage } from '../pages/ChannelsPage'
 import { LoginPage } from '../pages/LoginPage'
@@ -29,6 +30,7 @@ export function App() {
             <Route path="api-keys" element={<ApiKeysPage />} />
             <Route path="usage" element={<UsagePage />} />
             <Route path="billing" element={<BillingPage />} />
+            <Route path="audit" element={<AuditPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

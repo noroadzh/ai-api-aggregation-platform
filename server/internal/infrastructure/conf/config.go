@@ -20,6 +20,11 @@ type File struct {
 	ConsoleUsers []ConsoleUser `yaml:"console_users"`
 	PriceBook    PriceBook     `yaml:"price_book"`
 	Tenants      []Tenant      `yaml:"tenants"`
+	Alerts       Alerts        `yaml:"alerts"`
+}
+
+type Alerts struct {
+	WebhookURL string `yaml:"webhook_url"`
 }
 
 type PriceBook struct {

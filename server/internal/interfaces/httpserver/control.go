@@ -30,6 +30,9 @@ func (s *Server) mountControl(ctrl *control.Service) {
 	s.Mux.HandleFunc("GET /api/tenant/balance", s.withSession(entity.RoleTenant, s.handleTenantBalance))
 	s.Mux.HandleFunc("GET /api/admin/price-books", s.withSession(entity.RoleOperator, s.handlePriceBooks))
 	s.Mux.HandleFunc("GET /api/admin/deployment", s.withSession(entity.RoleOperator, s.handleDeployment))
+	s.Mux.HandleFunc("GET /api/admin/audit-logs", s.withSession(entity.RoleOperator, s.handleAuditLogs))
+	s.Mux.HandleFunc("GET /api/admin/exports/usage.csv", s.withSession(entity.RoleOperator, s.handleAdminUsageExport))
+	s.Mux.HandleFunc("GET /api/tenant/exports/usage.csv", s.withSession(entity.RoleTenant, s.handleTenantUsageExport))
 }
 
 const sessionCtxKey ctxKey = 2
@@ -86,6 +89,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, role entity
 		writeErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
 		return
 	}
+	s.audit(sess.Username, "login", string(role), "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":     sess.Token,
 		"role":      sess.Role,
@@ -111,6 +115,16 @@ func (s *Server) handlePatchChannel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "channel not found")
 		return
 	}
+	sess := sessionFrom(r.Context())
+	action := "channel.enable"
+	if !*body.Enabled {
+		action = "channel.disable"
+		s.alert(entity.AlertEvent{
+			Type: "channel_disabled", Severity: "warning", Message: "channel disabled",
+			Target: id, Meta: map[string]any{"actor": sess.Username},
+		})
+	}
+	s.audit(sess.Username, action, id, "")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -141,6 +155,7 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
+	s.audit(sess.Username, "key.create", view.ID, view.Prefix)
 	writeJSON(w, http.StatusCreated, map[string]any{"key": view, "plaintext": plain})
 }
 
@@ -151,6 +166,7 @@ func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "key not found")
 		return
 	}
+	s.audit(sess.Username, "key.revoke", id, "")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -175,6 +191,7 @@ func (s *Server) handleRebuildInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	inv := s.Ctrl.RebuildInvoice(sess.TenantID, body.Period)
+	s.audit(sess.Username, "invoice.rebuild", inv.ID, inv.Period)
 	writeJSON(w, http.StatusOK, inv)
 }
 
@@ -216,4 +233,21 @@ func (s *Server) handleDeployment(w http.ResponseWriter, _ *http.Request) {
 		"isolation":        "tenant_id",
 		"isolation_strict": mode == "saas",
 	})
+}
+
+func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {
+	if s.Audit == nil {
+		writeJSON(w, http.StatusOK, []any{})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Audit.List(100))
+}
+
+func (s *Server) handleAdminUsageExport(w http.ResponseWriter, _ *http.Request) {
+	s.writeUsageCSV(w, "")
+}
+
+func (s *Server) handleTenantUsageExport(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	s.writeUsageCSV(w, sess.TenantID)
 }

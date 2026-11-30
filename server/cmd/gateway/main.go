@@ -14,6 +14,8 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/control"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/alert"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/audit"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/balance"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
@@ -101,6 +103,14 @@ func main() {
 	ctrl := control.New(store, meter, prices)
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)
 	srv.SetBalance(bal)
+	srv.SetAudit(audit.NewMemory())
+	if cfg.Alerts.WebhookURL != "" {
+		srv.SetAlerter(alert.NewWebhook(cfg.Alerts.WebhookURL))
+		log.Printf("alerts: webhook configured")
+	} else {
+		srv.SetAlerter(alert.Nop{})
+		log.Printf("alerts: webhook disabled")
+	}
 	srv.SetReadyChecks(ready)
 
 	dist := resolveWebDist(*webDist)

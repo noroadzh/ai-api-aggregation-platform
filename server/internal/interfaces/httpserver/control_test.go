@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/catalog"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/chat"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/control"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/audit"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
@@ -53,6 +55,7 @@ func buildWithControlCfg(t *testing.T, cfg *conf.File) *httptest.Server {
 	ctrl := control.New(store, meter, prices)
 	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
 	srv := httpserver.New(auth, chat.New(router, reg, meter, prices), catalog.New(cfg.DomainAliases()), meter, ctrl, nil)
+	srv.SetAudit(audit.NewMemory())
 	return httptest.NewServer(srv.Handler())
 }
 
@@ -322,4 +325,65 @@ func TestUsageIsolation(t *testing.T) {
 
 func entityUsage(id, tenant string) entity.UsageRecord {
 	return entity.UsageRecord{RequestID: id, TenantID: tenant, Status: "success", SellMicro: 100}
+}
+
+func TestAuditLogsAfterLogin(t *testing.T) {
+	ts := buildWithControl(t)
+	defer ts.Close()
+	tok := loginToken(t, ts, "/api/admin/login", "admin", "admin-demo")
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/admin/audit-logs", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("%d", res.StatusCode)
+	}
+	var logs []map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&logs)
+	if len(logs) == 0 || logs[0]["action"] != "login" {
+		t.Fatalf("%v", logs)
+	}
+}
+
+func TestUsageCSVExport(t *testing.T) {
+	cfg := &conf.File{
+		APIKeys:      []conf.APIKeyPlain{{ID: "k1", TenantID: "t1", Key: "sk-test", Prefix: "sk-te"}},
+		ConsoleUsers: []conf.ConsoleUser{{Username: "tenant", Password: "tenant-demo", Role: "tenant", TenantID: "t1"}},
+	}
+	auth := authn.NewStore(cfg.APIKeys)
+	store := controlstore.NewMemory(cfg, auth, nil)
+	meter := metering.NewMemory()
+	meter.Emit(entity.UsageRecord{
+		RequestID: "r1", TenantID: "t1", KeyID: "k1", ModelAlias: "gpt-demo",
+		PromptTokens: 1, CompletionTokens: 2, Status: "success", SellMicro: 123, Currency: "USD",
+	})
+	meter.Emit(entity.UsageRecord{RequestID: "r2", TenantID: "other", Status: "success", SellMicro: 9})
+	prices := cfg.DomainPriceBook()
+	ctrl := control.New(store, meter, prices)
+	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
+	router := routing.New(nil, nil, nil)
+	srv := httpserver.New(auth, chat.New(router, reg, meter, prices), catalog.New(nil), meter, ctrl, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	tok := loginToken(t, ts, "/api/tenant/login", "tenant", "tenant-demo")
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/tenant/exports/usage.csv", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("%d", res.StatusCode)
+	}
+	buf := make([]byte, 1024)
+	n, _ := res.Body.Read(buf)
+	body := string(buf[:n])
+	if !strings.Contains(body, "r1") || strings.Contains(body, "r2") {
+		t.Fatalf("body=%q", body)
+	}
 }

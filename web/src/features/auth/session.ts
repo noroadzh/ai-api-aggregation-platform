@@ -32,7 +32,7 @@ export function canAccessPath(role: Role, pathname: string): boolean {
   const path = pathname.replace(/\/+$/, '') || '/'
   if (path === '/' || path === '/usage') return true
   if (role === 'operator') {
-    return path === '/channels' || path === '/models'
+    return path === '/channels' || path === '/models' || path === '/audit'
   }
   return path === '/api-keys' || path === '/billing'
 }

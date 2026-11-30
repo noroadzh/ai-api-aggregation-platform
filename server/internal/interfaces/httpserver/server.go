@@ -25,6 +25,8 @@ type Server struct {
 	Ctrl      *control.Service
 	RateLimit port.RateLimiter
 	Balance   port.BalanceBook
+	Audit     port.AuditLog
+	Alerter   port.Alerter
 	Mux       *http.ServeMux
 	ready     readyState
 }
@@ -54,6 +56,26 @@ func (s *Server) SetReadyChecks(c ReadyChecks) {
 
 func (s *Server) SetBalance(b port.BalanceBook) {
 	s.Balance = b
+}
+
+func (s *Server) SetAudit(a port.AuditLog) {
+	s.Audit = a
+}
+
+func (s *Server) SetAlerter(a port.Alerter) {
+	s.Alerter = a
+}
+
+func (s *Server) audit(actor, action, target, digest string) {
+	if s.Audit != nil {
+		s.Audit.Append(actor, action, target, digest)
+	}
+}
+
+func (s *Server) alert(ev entity.AlertEvent) {
+	if s.Alerter != nil {
+		s.Alerter.Notify(ev)
+	}
 }
 
 type readyState struct {
@@ -97,6 +119,10 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if s.RateLimit != nil && !s.RateLimit.Allow(p.KeyID) {
+			s.alert(entity.AlertEvent{
+				Type: "rate_limit_exceeded", Severity: "warning", Message: "RPM exceeded",
+				TenantID: p.TenantID, KeyID: p.KeyID,
+			})
 			writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "rate limit exceeded")
 			return
 		}
@@ -135,12 +161,20 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.Balance != nil && s.Balance.Enabled() && !s.Balance.HasCredit(p.TenantID) {
+		s.alert(entity.AlertEvent{
+			Type: "insufficient_quota", Severity: "critical", Message: "tenant balance exhausted",
+			TenantID: p.TenantID, KeyID: p.KeyID,
+		})
 		writeErr(w, http.StatusPaymentRequired, "insufficient_quota", "insufficient quota")
 		return
 	}
 
 	estimate := chat.EstimateTokens(req)
 	if s.RateLimit != nil && !s.RateLimit.ReserveTPM(p.KeyID, estimate) {
+		s.alert(entity.AlertEvent{
+			Type: "rate_limit_exceeded", Severity: "warning", Message: "TPM exceeded",
+			TenantID: p.TenantID, KeyID: p.KeyID,
+		})
 		writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "token rate limit exceeded")
 		return
 	}

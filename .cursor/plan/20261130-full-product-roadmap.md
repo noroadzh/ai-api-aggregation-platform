@@ -11,7 +11,7 @@
 | P3 | `billing-pricebook-mvp` | 价目、micro 批价、账单生成、控制台账单真数据 | **已完成**：`price_book` 配置 + chat 批价写 `sell_micro`；`GET /api/admin/price-books`；`POST /api/tenant/invoices/rebuild`；账单页可重建 |
 | P4 | `quota-ratelimit-mvp` | RPM/TPM/余额拒绝、错误码对齐 | **已完成**：RPM+TPM；租户余额熔断；402/429；`GET /api/tenant/balance` |
 | P5 | `dual-form-deploy` | `deployment.mode`、租户隔离验收、Compose 手册 | **已完成**：Key/账单/用量租户谓词；saas 硬隔离；private/saas 样例配置 + 双形态手册 |
-| P6 | `ops-observability` | 审计、告警 webhook、对账导出 | 待办 |
+| P6 | `ops-observability` | 审计、告警 webhook、对账导出 | **已完成**：audit-logs；webhook；usage CSV；控制台审计页 |
 
 ## P1 范围（本轮）
 

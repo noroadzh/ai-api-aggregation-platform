@@ -54,4 +54,22 @@ export const api = {
       body: JSON.stringify(body),
     }),
   healthz: async (): Promise<string> => request<string>('/healthz'),
+  download: async (path: string, filename: string) => {
+    const headers: Record<string, string> = { Accept: 'text/csv' }
+    if (sessionToken) {
+      headers.Authorization = `Bearer ${sessionToken}`
+    }
+    const response = await fetch(path, { headers })
+    if (!response.ok) {
+      const text = await response.text()
+      throw new Error(text || `download failed: ${response.status}`)
+    }
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+  },
 }

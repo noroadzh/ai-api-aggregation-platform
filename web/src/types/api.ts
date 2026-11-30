@@ -49,3 +49,12 @@ export type Invoice = {
   amount_micro: number
   status: 'draft' | 'issued' | 'paid' | string
 }
+
+export type AuditEntry = {
+  id: string
+  actor: string
+  action: string
+  target: string
+  payload_digest?: string
+  created_at: string
+}
