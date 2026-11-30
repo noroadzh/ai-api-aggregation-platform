@@ -1,14 +1,30 @@
 # web
 
-前端页面根目录（React + TypeScript）。
+控制台前端（**Vite + React + TypeScript**）。组件化约定见 [`docs/adr/0003-web-component-architecture.md`](../docs/adr/0003-web-component-architecture.md)。
+
+## 目录
 
 | 路径 | 用途 |
 |---|---|
-| `src/` | 应用源码 |
+| `src/app/` | 路由与应用壳 |
+| `src/pages/` | 薄页面（组装 feature） |
+| `src/features/` | 功能切片（overview / channels / api-keys / usage） |
+| `src/components/ui/` | 无业务 UI 原语 |
+| `src/components/layout/` | AppShell 等布局 |
+| `src/api/` | 共享 HTTP client |
+| `src/types/` | 跨功能类型 |
+| `src/styles/` | design tokens |
+| `src/test/` | Vitest setup |
 | `public/` | 静态资源 |
 
-脚手架（Vite/包管理等）随首个前端 change 落地；在此之前仅保留目录边界。
+## 命令
 
-**写权限：** `.cursor/agents/frontend-react.md`（及任务明确授权的实现代理，但仍应落在本目录）。
+```bash
+npm install
+npm run dev          # http://127.0.0.1:5173 ，代理 /healthz /v1 /api → :8080
+npm run typecheck
+npm test
+npm run build
+```
 
-Go 服务在仓库根下的 `server/`，不要在此目录放服务端代码。
+**写权限：** `.cursor/agents/frontend-react.md`。Go 服务在 `server/`，不要在此目录放服务端代码。

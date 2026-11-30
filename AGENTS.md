@@ -58,8 +58,8 @@ OpenSpec 项目 skills 在 `.agents/skills/openspec-*`。
 
 | 程序 | 根目录 | 默认实现代理 |
 |---|---|---|
-| Go 服务 | `server/`（`cmd/` · `internal/` · `pkg/` · `configs/` · `scripts/`） | `golang-senior` |
-| React+TS 前端 | `web/`（`src/` · `public/`） | `frontend-react` |
+| Go 服务 | `server/`（`cmd` 组合根 + `domain`/`application`/`interfaces`/`infrastructure`） | `golang-senior` |
+| React+TS 前端 | `web/`（Vite；`app/`·`pages/`·`features/`·`components/`） | `frontend-react` |
 
 服务与页面对目录隔离：见 `.cursor/rules/code-layout.mdc`。不要在仓库根散落业务 `src/`。
 

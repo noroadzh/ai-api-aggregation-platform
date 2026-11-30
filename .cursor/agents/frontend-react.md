@@ -26,11 +26,17 @@ description: >-
 
 ## 工程约定
 
-- 技术栈：React + TypeScript；优先函数组件与现有项目已选的构建工具（未锁定前在 plan/OpenSpec 中写明，默认 Vite）
-- API 调用经单一 client/模块，类型与后端错误码对齐；密钥不进前端包、不进 localStorage 明文长期存放
+- 技术栈：**Vite + React + TypeScript**（见 `docs/adr/0003-web-component-architecture.md`）
+- **组件化目录**（必须遵守）：
+  - `src/app/` 路由与壳；`src/pages/` 薄页面；`src/features/<name>/` 业务 UI
+  - `src/components/ui/` 无业务原语；`src/components/layout/` 布局
+  - `src/api/`、`src/types/`、`src/styles/`、`src/test/`
+  - 路径别名 `@/` → `src/`；页面薄、功能厚；勿把业务堆进 `pages/`
+- API 调用经 `src/api` client，类型与后端错误码对齐；密钥不进前端包、不进 localStorage 明文长期存放
 - 组件保持可测；复杂交互拆 hooks；避免把业务规则只藏在 UI 文案里（契约仍以 openspec 为准）
-- 若任务涉及视觉落地：遵守仓库/用户的前端设计约束；在已有设计系统内跟现有模式
+- 若任务涉及视觉落地：遵守仓库/用户的前端设计约束；控制台以操作效率为先
 - 编码前按需写组件/集成测试；完成前跑类型检查与约定的 test/build
+
 
 ## 工作方式
 

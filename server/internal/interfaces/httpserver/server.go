@@ -1,0 +1,171 @@
+package httpserver
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/catalog"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/chat"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/errs"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
+)
+
+type Server struct {
+	Auth     port.Authenticator
+	Chat     *chat.Service
+	Catalog  *catalog.Service
+	Meter    port.UsageMeter
+	Mux      *http.ServeMux
+}
+
+func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Service, meter port.UsageMeter) *Server {
+	s := &Server{Auth: auth, Chat: chatSvc, Catalog: catalogSvc, Meter: meter, Mux: http.NewServeMux()}
+	s.Mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.Mux.HandleFunc("GET /v1/models", s.withAuth(s.handleModels))
+	s.Mux.HandleFunc("POST /v1/chat/completions", s.withAuth(s.handleChat))
+	return s
+}
+
+func (s *Server) Handler() http.Handler { return s.Mux }
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok"))
+}
+
+type ctxKey int
+
+const principalKey ctxKey = 1
+
+func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.Auth.AuthenticateBearer(r.Header.Get("Authorization"))
+		if err != nil {
+			writeErr(w, http.StatusUnauthorized, "invalid_api_key", "Invalid API key")
+			return
+		}
+		ctx := context.WithValue(r.Context(), principalKey, p)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func principalFrom(ctx context.Context) entity.Principal {
+	p, _ := ctx.Value(principalKey).(entity.Principal)
+	return p
+}
+
+func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
+	type item struct {
+		ID     string `json:"id"`
+		Object string `json:"object"`
+	}
+	aliases := s.Catalog.ListAliases()
+	data := make([]item, 0, len(aliases))
+	for _, a := range aliases {
+		data = append(data, item{ID: a.Alias, Object: "model"})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": data})
+}
+
+func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
+	reqID := newRequestID()
+	w.Header().Set("X-Request-Id", reqID)
+	p := principalFrom(r.Context())
+
+	var req entity.ChatRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+		return
+	}
+
+	if req.Stream {
+		s.handleChatStream(w, r, reqID, p, req)
+		return
+	}
+
+	res, err := s.Chat.Complete(r.Context(), p, reqID, req)
+	if err != nil {
+		writeDomainErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res.Response)
+}
+
+func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, reqID string, p entity.Principal, req entity.ChatRequest) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "internal_error", "streaming unsupported")
+		return
+	}
+	stream, err := s.Chat.Stream(r.Context(), p, reqID, req)
+	if err != nil {
+		writeDomainErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	for ev := range stream.Events {
+		if ev.Err != nil {
+			return
+		}
+		if ev.Done {
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			flusher.Flush()
+			return
+		}
+		_, _ = w.Write([]byte("data: "))
+		_, _ = w.Write(ev.Data)
+		_, _ = w.Write([]byte("\n\n"))
+		flusher.Flush()
+	}
+}
+
+type statusError interface {
+	error
+	Status() int
+}
+
+func writeDomainErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errs.ErrInvalidModel):
+		writeErr(w, http.StatusBadRequest, "invalid_model", "unknown model")
+	case errors.Is(err, errs.ErrNoAvailableChannel):
+		writeErr(w, http.StatusServiceUnavailable, "no_available_channel", "no available channel")
+	case errors.Is(err, errs.ErrInvalidAPIKey):
+		writeErr(w, http.StatusUnauthorized, "invalid_api_key", "Invalid API key")
+	default:
+		msg := err.Error()
+		writeErr(w, http.StatusBadGateway, "upstream_error", msg)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{
+		"error": map[string]any{
+			"message": message,
+			"type":    "invalid_request_error",
+			"code":    code,
+		},
+	})
+}
+
+func newRequestID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return hex.EncodeToString([]byte(time.Now().Format("150405.000000000")))
+	}
+	return hex.EncodeToString(b[:])
+}

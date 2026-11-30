@@ -1,0 +1,28 @@
+## Purpose
+
+校验下游 API Key，拒绝无效密钥，并向请求链路注入租户与 key 上下文；密钥仅以哈希形式持久于配置/存储。
+
+## ADDED Requirements
+
+### Requirement: Bearer API key validation
+
+系统 SHALL 从 `Authorization: Bearer <api_key>` 提取密钥并校验。有效 Key MUST 使请求继续；无效或未知 Key MUST 返回 HTTP 401 与 `invalid_api_key`。
+
+#### Scenario: Valid key accepted
+
+- **WHEN** 请求携带已配置的有效 API Key
+- **THEN** 鉴权通过并进入后续处理，上下文包含对应 `key_id` 与 `tenant_id`
+
+#### Scenario: Invalid key rejected
+
+- **WHEN** 请求携带未知或错误的 API Key
+- **THEN** 系统返回 HTTP 401 与错误码 `invalid_api_key`，且不调用上游
+
+### Requirement: Key stored hashed
+
+系统 MUST NOT 在配置落盘或日志中保存 API Key 明文；存储侧仅保存哈希与可展示前缀。创建时明文仅可一次性返回给运维配置流程（本 change 可用静态配置注入明文仅用于进程内存加载后立即哈希）。
+
+#### Scenario: Logs never contain full key
+
+- **WHEN** 发生鉴权失败或成功并写日志
+- **THEN** 日志不得包含完整 API Key 明文

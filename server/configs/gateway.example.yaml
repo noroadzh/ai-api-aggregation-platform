@@ -1,0 +1,47 @@
+listen_addr: ":8080"
+
+# Demo keys — replace in real deployments. Loaded into memory and hashed; do not commit production secrets.
+api_keys:
+  - id: key_demo
+    tenant_id: tenant_default
+    # plaintext only for local demo; process stores SHA-256
+    key: sk-demo-local-change-me
+    prefix: sk-demo
+
+model_aliases:
+  - alias: gpt-demo
+    channels: [ch_openai]
+  - alias: claude-demo
+    channels: [ch_anthropic]
+  - alias: multi-demo
+    channels: [ch_openai_primary, ch_openai_backup]
+
+channels:
+  - id: ch_openai
+    provider: openai
+    base_url: https://api.openai.com
+    api_key: sk-upstream-openai-placeholder
+    weight: 100
+    priority: 10
+    enabled: true
+  - id: ch_anthropic
+    provider: anthropic
+    base_url: https://api.anthropic.com
+    api_key: sk-upstream-anthropic-placeholder
+    weight: 100
+    priority: 10
+    enabled: true
+  - id: ch_openai_primary
+    provider: openai
+    base_url: https://api.openai.com
+    api_key: sk-upstream-openai-placeholder
+    weight: 100
+    priority: 10
+    enabled: true
+  - id: ch_openai_backup
+    provider: openai
+    base_url: https://api.openai.com
+    api_key: sk-upstream-openai-placeholder
+    weight: 100
+    priority: 1
+    enabled: true

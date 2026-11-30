@@ -7,8 +7,8 @@ alwaysApply: true
 
 | 程序 | 根目录 | 默认实现代理 |
 |---|---|---|
-| Go 服务 | `server/` | `golang-senior` |
-| React+TS 前端 | `web/` | `frontend-react` |
+| Go 服务 | `server/`（四层：domain/application/interfaces/infrastructure + cmd 组合根） | `golang-senior` |
+| React+TS 前端 | `web/`（组件化：`app/`·`pages/`·`features/`·`components/`，ADR 0003） | `frontend-react` |
 
 禁止把前端工程建在 `server/`，禁止把 Go 服务建在 `web/`，禁止在仓库根散落 `src/` 业务代码。
 

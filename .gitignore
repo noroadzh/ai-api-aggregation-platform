@@ -1,0 +1,34 @@
+# Dependencies & build
+node_modules/
+web/dist/
+**/dist/
+**/coverage/
+*.tsbuildinfo
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+!*.example.key
+
+# Go
+server/bin/
+*.exe
+*.test
+*.out
+vendor/
+
+# IDE / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Logs & local
+*.log
+.tmp/
+.cache/

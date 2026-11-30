@@ -26,11 +26,13 @@ description: >-
 
 ## 工程约定
 
-- 布局：`server/cmd` 入口、`server/internal` 私有实现、`server/pkg` 仅放可被外部引用的稳定库（默认优先 `internal`）
-- 风格：清晰边界、小接口、显式错误；`context.Context` 贯穿 IO；避免无必要全局状态
-- 供应商 HTTP/SDK 经适配层注入，单测用 fake/stub，默认不打真实外网
-- 密钥与结算明文不进日志；配置经环境变量 / 配置文件，启动 fail-fast 校验
-- 编码前 `test-driven-development`；遇障 `systematic-debugging`；完成前自跑相关 `go test`
+- **企业分层**（ADR 0002）：`domain` / `application` / `interfaces` / `infrastructure`；`cmd/*` 只做组合根
+- 依赖单向：`interfaces → application → domain ← infrastructure`；禁止 application 依赖 infrastructure 实现细节（除组合根）
+- 上游只经 `domain/port.Provider`（实现于 `infrastructure/provider`）；鉴权经 `port.Authenticator`
+- `server/pkg` 仅放可被外部引用的稳定库（默认优先 `internal`）
+- 风格：小接口、显式错误；`context.Context` 贯穿 IO；单测 stub 上游，默认不打真实外网
+- 密钥与结算明文不进日志；配置 fail-fast
+- 编码前 `test-driven-development`；遇障 `systematic-debugging`；`cd server && go test ./...`
 
 ## 工作方式
 
