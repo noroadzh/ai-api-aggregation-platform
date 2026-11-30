@@ -64,6 +64,17 @@ export function UserList() {
     }
   }
 
+  async function adjust(u: ConsoleUser, yuan: string) {
+    const delta = Math.round(Number(yuan || '0') * 1_000_000)
+    if (!delta) return
+    try {
+      await api.post(`/api/admin/users/${u.id}/adjust`, { delta_micro: delta, note: 'console' })
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '调账失败')
+    }
+  }
+
   return (
     <PageCard title="用户管理" description="创建用户、启停账号、查看余额。">
       {error ? <p className={styles.hint}>{error}</p> : null}
@@ -117,9 +128,15 @@ export function UserList() {
                 <td>
                   <Badge tone={u.status === 'active' ? 'success' : 'neutral'}>{u.status}</Badge>
                 </td>
-                <td>
+                <td className={styles.rowActions}>
                   <Button variant="ghost" onClick={() => void toggleStatus(u)}>
                     {u.status === 'active' ? '停用' : '启用'}
+                  </Button>
+                  <Button variant="ghost" onClick={() => void adjust(u, '10')}>
+                    +10
+                  </Button>
+                  <Button variant="ghost" onClick={() => void adjust(u, '-10')}>
+                    -10
                   </Button>
                 </td>
               </tr>

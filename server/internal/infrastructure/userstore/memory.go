@@ -15,27 +15,32 @@ import (
 )
 
 type Memory struct {
-	mu            sync.RWMutex
-	allowRegister bool
-	bonusMicro    int64
-	byUser        map[string]*record // username lower
-	byID          map[string]*record
-	sessions      map[string]entity.Session
-	db            *sql.DB
+	mu                 sync.RWMutex
+	allowRegister      bool
+	bonusMicro         int64
+	requireEmailVerify bool
+	byUser             map[string]*record // username lower
+	byID               map[string]*record
+	sessions           map[string]entity.Session
+	verifyTokens       map[string]string // token -> user id
+	db                 *sql.DB
 }
 
 type record struct {
 	entity.User
 	PasswordHash string
+	VerifyToken  string
 }
 
 func NewMemory(cfg *conf.File) *Memory {
 	m := &Memory{
-		allowRegister: cfg.Auth.AllowRegister,
-		bonusMicro:    cfg.Auth.RegisterBonusMicro,
-		byUser:        make(map[string]*record),
-		byID:          make(map[string]*record),
-		sessions:      make(map[string]entity.Session),
+		allowRegister:      cfg.Auth.AllowRegister,
+		bonusMicro:         cfg.Auth.RegisterBonusMicro,
+		requireEmailVerify: cfg.Auth.RequireEmailVerify,
+		byUser:             make(map[string]*record),
+		byID:               make(map[string]*record),
+		sessions:           make(map[string]entity.Session),
+		verifyTokens:       make(map[string]string),
 	}
 	seeded := false
 	for _, u := range cfg.Users {
@@ -92,6 +97,12 @@ func (m *Memory) AllowRegister() bool {
 	return m.allowRegister
 }
 
+func (m *Memory) RequireEmailVerify() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.requireEmailVerify
+}
+
 func (m *Memory) createUnlocked(username, password, display string, role entity.UserRole, tenantID string, balance int64, currency string, checkDup bool) error {
 	userKey := strings.ToLower(strings.TrimSpace(username))
 	if userKey == "" || password == "" {
@@ -120,16 +131,29 @@ func (m *Memory) createUnlocked(username, password, display string, role entity.
 		}
 	}
 	id := "usr_" + randomID()[:12]
+	status := "active"
+	emailVerified := true
+	verifyTok := ""
+	// Only self-register / admin-create (checkDup) may enter pending email verification.
+	if m.requireEmailVerify && role == entity.UserRoleUser && checkDup {
+		status = "pending"
+		emailVerified = false
+		verifyTok = randomID() + randomID()
+	}
 	rec := &record{
 		User: entity.User{
 			ID: id, Username: strings.TrimSpace(username), DisplayName: display,
 			Role: role, TenantID: tenantID, BalanceMicro: balance, Currency: currency,
-			Status: "active", CreatedAt: time.Now().UTC().Format(time.RFC3339),
+			Status: status, EmailVerified: emailVerified, CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		},
 		PasswordHash: string(hash),
+		VerifyToken:  verifyTok,
 	}
 	m.byUser[userKey] = rec
 	m.byID[id] = rec
+	if verifyTok != "" {
+		m.verifyTokens[verifyTok] = id
+	}
 	m.persistRec(rec)
 	return nil
 }
@@ -150,12 +174,71 @@ func (m *Memory) Authenticate(username, password string) (entity.User, error) {
 	m.mu.RLock()
 	rec, ok := m.byUser[strings.ToLower(strings.TrimSpace(username))]
 	m.mu.RUnlock()
-	if !ok || rec.Status != "active" {
+	if !ok {
+		return entity.User{}, fmt.Errorf("invalid_credentials")
+	}
+	if rec.Status == "pending" {
+		return entity.User{}, fmt.Errorf("email_unverified")
+	}
+	if rec.Status != "active" {
 		return entity.User{}, fmt.Errorf("invalid_credentials")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(rec.PasswordHash), []byte(password)) != nil {
 		return entity.User{}, fmt.Errorf("invalid_credentials")
 	}
+	return rec.User, nil
+}
+
+func (m *Memory) VerifyEmail(token string) (entity.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.verifyTokens[strings.TrimSpace(token)]
+	if !ok {
+		return entity.User{}, fmt.Errorf("invalid_token")
+	}
+	rec, ok := m.byID[id]
+	if !ok {
+		return entity.User{}, fmt.Errorf("invalid_token")
+	}
+	rec.Status = "active"
+	rec.EmailVerified = true
+	delete(m.verifyTokens, token)
+	rec.VerifyToken = ""
+	m.persistRec(rec)
+	return rec.User, nil
+}
+
+func (m *Memory) PeekVerifyToken(username string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.byUser[strings.ToLower(username)]
+	if !ok {
+		return ""
+	}
+	return rec.VerifyToken
+}
+
+func (m *Memory) CreditUser(username string, micro int64) (entity.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.byUser[strings.ToLower(strings.TrimSpace(username))]
+	if !ok {
+		return entity.User{}, fmt.Errorf("not_found")
+	}
+	rec.BalanceMicro += micro
+	m.persistRec(rec)
+	return rec.User, nil
+}
+
+func (m *Memory) AdjustBalance(id string, delta int64) (entity.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.byID[id]
+	if !ok {
+		return entity.User{}, fmt.Errorf("not_found")
+	}
+	rec.BalanceMicro += delta
+	m.persistRec(rec)
 	return rec.User, nil
 }
 

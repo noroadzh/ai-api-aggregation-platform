@@ -15,6 +15,9 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/errs"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metrics"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/wallet"
 )
 
 type Server struct {
@@ -27,6 +30,8 @@ type Server struct {
 	Balance   port.BalanceBook
 	Audit     port.AuditLog
 	Alerter   port.Alerter
+	Wallet    *wallet.Store
+	OIDC      *conf.OIDC
 	Mux       *http.ServeMux
 	ready     readyState
 }
@@ -38,6 +43,9 @@ func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Ser
 	s.Mux.HandleFunc("GET /v1/models", s.withAuth(s.handleModels))
 	s.Mux.HandleFunc("POST /v1/chat/completions", s.withAuth(s.handleChat))
 	s.mountControl(ctrl)
+	s.mountWallet()
+	s.mountOIDC()
+	s.Mux.Handle("GET /metrics", metrics.Handler())
 	// Console static routes are mounted later via MountConsole so API patterns win.
 	return s
 }
@@ -186,9 +194,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	res, err := s.Chat.Complete(r.Context(), p, reqID, req)
 	if err != nil {
+		metrics.IncChat("error")
 		writeDomainErr(w, err)
 		return
 	}
+	metrics.IncChat("ok")
 	s.settleQuota(p, reqID, estimate)
 	writeJSON(w, http.StatusOK, res.Response)
 }

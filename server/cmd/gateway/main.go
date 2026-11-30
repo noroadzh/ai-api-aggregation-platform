@@ -21,15 +21,35 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metering"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metrics"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/postgres"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/anthropic"
 	openaiadapter "github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/openai"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/ratelimit"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/secrets"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/userstore"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/wallet"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/interfaces/httpserver"
 )
+
+type channelObs struct {
+	rules *alert.Rules
+}
+
+func (o channelObs) ChannelFailed(id string) {
+	metrics.IncChannelFail(id)
+	if o.rules != nil {
+		o.rules.ChannelFailed(id)
+	}
+}
+
+func (o channelObs) ChannelOK(id string) {
+	if o.rules != nil {
+		o.rules.ChannelOK(id)
+	}
+}
 
 func main() {
 	cfgPath := flag.String("config", "configs/gateway.example.yaml", "path to gateway config YAML")
@@ -58,6 +78,7 @@ func main() {
 		meter port.UsageMeter
 		rl    port.RateLimiter
 		ready httpserver.ReadyChecks
+		box   *secrets.Box
 	)
 
 	if cfg.Postgres.DSN != "" {
@@ -74,6 +95,36 @@ func main() {
 	} else {
 		meter = metering.NewMemory()
 		log.Printf("usage meter: memory")
+	}
+
+	if cfg.Secrets.KEK != "" {
+		box, err = secrets.NewBox(cfg.Secrets.KEK)
+		if err != nil {
+			log.Fatalf("secrets kek: %v", err)
+		}
+		log.Printf("channel secrets: kek configured")
+	}
+
+	if db != nil {
+		if err := auth.AttachDB(db); err != nil {
+			log.Fatalf("api keys persist: %v", err)
+		}
+		for _, k := range cfg.APIKeys {
+			if k.Key == "" {
+				continue
+			}
+			prefix := k.Prefix
+			if prefix == "" && len(k.Key) >= 7 {
+				prefix = k.Key[:7]
+			}
+			_ = auth.PersistKey(k.ID, k.TenantID, k.ID, k.Key, prefix, "active")
+		}
+		if err := store.AttachPersistence(db, box); err != nil {
+			log.Fatalf("control persist: %v", err)
+		}
+		aliases, channels = store.Snapshot()
+		router.Replace(aliases, channels)
+		log.Printf("api keys / invoices / channel secrets: postgres-backed")
 	}
 
 	if cfg.Redis.Addr != "" {
@@ -111,17 +162,38 @@ func main() {
 		log.Printf("users: memory")
 	}
 	ctrl.SetUsers(users)
-	log.Printf("auth: allow_register=%v users=%d", cfg.Auth.AllowRegister, len(users.List()))
+	log.Printf("auth: allow_register=%v require_email_verify=%v users=%d",
+		cfg.Auth.AllowRegister, cfg.Auth.RequireEmailVerify, len(users.List()))
+
+	wallets := wallet.New()
+	if db != nil {
+		if err := wallets.AttachDB(db); err != nil {
+			log.Fatalf("wallet persist: %v", err)
+		}
+		log.Printf("wallet: postgres-backed")
+	} else {
+		log.Printf("wallet: memory")
+	}
+
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)
 	srv.SetBalance(bal)
 	srv.SetAudit(audit.NewMemory())
+	srv.SetWallet(wallets)
+	if cfg.Auth.OIDC.Issuer != "" {
+		o := cfg.Auth.OIDC
+		srv.SetOIDC(&o)
+		log.Printf("oidc: issuer configured")
+	}
+	var alerter port.Alerter = alert.Nop{}
 	if cfg.Alerts.WebhookURL != "" {
-		srv.SetAlerter(alert.NewWebhook(cfg.Alerts.WebhookURL))
+		alerter = alert.NewWebhook(cfg.Alerts.WebhookURL)
 		log.Printf("alerts: webhook configured")
 	} else {
-		srv.SetAlerter(alert.Nop{})
 		log.Printf("alerts: webhook disabled")
 	}
+	srv.SetAlerter(alerter)
+	rules := alert.NewRules(3, alerter)
+	chatSvc.SetObserver(channelObs{rules: rules})
 	srv.SetReadyChecks(ready)
 
 	dist := resolveWebDist(*webDist)
@@ -132,7 +204,7 @@ func main() {
 		log.Printf("console static: not found (build web/ or pass -web); GET / will show setup hints")
 	}
 
-	log.Printf("gateway listening on %s", cfg.ListenAddr)
+	log.Printf("gateway listening on %s (metrics /metrics)", cfg.ListenAddr)
 	if err := http.ListenAndServe(cfg.ListenAddr, srv.Handler()); err != nil {
 		log.Fatal(err)
 	}

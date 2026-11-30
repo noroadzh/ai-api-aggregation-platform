@@ -18,6 +18,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metering"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/userstore"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/wallet"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider"
 	openaiadapter "github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/openai"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
@@ -423,6 +424,113 @@ func TestUsageCSVExport(t *testing.T) {
 	if !strings.Contains(body, "r1") || strings.Contains(body, "r2") {
 		t.Fatalf("body=%q", body)
 	}
+}
+
+func TestWalletRedeemAndMetrics(t *testing.T) {
+	ts := buildWithControl(t)
+	defer ts.Close()
+
+	// attach wallet via rebuilding server with wallet
+	cfg := &conf.File{
+		APIKeys:      []conf.APIKeyPlain{{ID: "k1", TenantID: "t1", Key: "sk-test", Prefix: "sk-te"}},
+		ModelAliases: []conf.ModelAlias{{Alias: "gpt-demo", Channels: []string{"c1"}}},
+		Channels:     []conf.Channel{{ID: "c1", Provider: "openai", BaseURL: "http://x", APIKey: "up", Weight: 1, Priority: 1, Enabled: true}},
+		Users: []conf.SeedUser{
+			{Username: "admin", Password: "admin-demo", Role: "admin", TenantID: "platform"},
+			{Username: "tenant", Password: "tenant-demo", Role: "user", TenantID: "t1", BalanceMicro: 0},
+		},
+	}
+	auth := authn.NewStore(cfg.APIKeys)
+	var store *controlstore.Memory
+	store = controlstore.NewMemory(cfg, auth, nil)
+	meter := metering.NewMemory()
+	ctrl := control.New(store, meter, cfg.DomainPriceBook())
+	users := userstore.NewMemory(cfg)
+	ctrl.SetUsers(users)
+	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
+	router := routing.New(cfg.DomainAliases(), cfg.DomainChannels(), nil)
+	srv := httpserver.New(auth, chat.New(router, reg, meter, cfg.DomainPriceBook()), catalog.New(cfg.DomainAliases()), meter, ctrl, nil)
+	wallets := wallet.New()
+	srv.SetWallet(wallets)
+	srv.SetAudit(audit.NewMemory())
+	ts2 := httptest.NewServer(srv.Handler())
+	defer ts2.Close()
+
+	admin := loginToken(t, ts2, "/api/auth/login", "admin", "admin-demo")
+	req, _ := http.NewRequest(http.MethodPost, ts2.URL+"/api/admin/redeem-codes", bytes.NewBufferString(`{"amount_micro":5000000,"count":1}`))
+	req.Header.Set("Authorization", "Bearer "+admin)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 201 {
+		t.Fatalf("create codes %d", res.StatusCode)
+	}
+	var codes []map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&codes)
+	code := codes[0]["code"].(string)
+
+	userTok := loginToken(t, ts2, "/api/auth/login", "tenant", "tenant-demo")
+	req, _ = http.NewRequest(http.MethodPost, ts2.URL+"/api/tenant/wallet/redeem", bytes.NewBufferString(`{"code":"`+code+`"}`))
+	req.Header.Set("Authorization", "Bearer "+userTok)
+	req.Header.Set("Content-Type", "application/json")
+	res2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != 200 {
+		t.Fatalf("redeem %d", res2.StatusCode)
+	}
+
+	res3, err := http.Get(ts2.URL + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res3.Body.Close()
+	if res3.StatusCode != 200 {
+		t.Fatalf("metrics %d", res3.StatusCode)
+	}
+}
+
+func TestEmailVerifyFlow(t *testing.T) {
+	cfg := &conf.File{
+		Auth: conf.Auth{AllowRegister: true, RequireEmailVerify: true, RegisterBonusMicro: 0},
+		APIKeys: []conf.APIKeyPlain{{ID: "k1", TenantID: "t1", Key: "sk-test", Prefix: "sk-te"}},
+	}
+	auth := authn.NewStore(cfg.APIKeys)
+	store := controlstore.NewMemory(cfg, auth, nil)
+	meter := metering.NewMemory()
+	ctrl := control.New(store, meter, cfg.DomainPriceBook())
+	users := userstore.NewMemory(cfg)
+	ctrl.SetUsers(users)
+	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
+	srv := httpserver.New(auth, chat.New(routing.New(nil, nil, nil), reg, meter, cfg.DomainPriceBook()), catalog.New(nil), meter, ctrl, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	res, err := http.Post(ts.URL+"/api/auth/register", "application/json", bytes.NewBufferString(`{"username":"newbie","password":"pass1234","display_name":"N"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var body map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&body)
+	if body["pending_verification"] != true {
+		t.Fatalf("body=%v", body)
+	}
+	tok := body["verify_token"].(string)
+	res2, err := http.Get(ts.URL + "/api/auth/verify?token=" + tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != 200 {
+		t.Fatalf("verify %d", res2.StatusCode)
+	}
+	_ = loginToken(t, ts, "/api/auth/login", "newbie", "pass1234")
 }
 
 func TestChannelAndAliasCRUD(t *testing.T) {

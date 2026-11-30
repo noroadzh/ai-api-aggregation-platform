@@ -12,6 +12,7 @@ import { OverviewPage } from '../pages/OverviewPage'
 import { ProfilePage } from '../pages/ProfilePage'
 import { UsagePage } from '../pages/UsagePage'
 import { UsersPage } from '../pages/UsersPage'
+import { WalletPage } from '../pages/WalletPage'
 
 export function App() {
   return (
@@ -35,6 +36,7 @@ export function App() {
             <Route path="audit" element={<AuditPage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="users" element={<UsersPage />} />
+            <Route path="wallet" element={<WalletPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

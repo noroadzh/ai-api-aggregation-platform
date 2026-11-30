@@ -25,12 +25,13 @@
 | 统一用户登录 / 用户管理 | 已做 MVP | NewAPI 式账号密码 + 可配置注册；见 [`docs/02-需求与设计/统一用户登录与用户管理.md`](./docs/02-需求与设计/统一用户登录与用户管理.md) |
 | 用户落 PG（可选） | 已做 | 配置 `postgres.dsn` 后用户写穿 PG（迁移含 `002_users_extend`）；无 DSN 仍内存 |
 | 渠道 / 模型别名 CRUD | 已做 | 控制台可创建/编辑/删除；密钥列表不回显；变更刷新路由 |
+| P9–P15 | 已做 MVP | 钱包充值码、Key/账单/渠道密文可选落库、`/metrics`、连续失败告警、邮箱验证 + OIDC 入口 |
 
-**数据面已具备：** OpenAI 兼容 Chat（含最小流式）、`/v1/models`、`/healthz`、API Key 鉴权、渠道路由与 failover、OpenAI/Anthropic 适配（单测 stub）、请求级用量、控制面登录与渠道/别名 CRUD。
+**数据面已具备：** Chat（含流式）、`/v1/models`、`/healthz`、`/metrics`、API Key、路由 failover、用量与控制面 CRUD/钱包。
 
-**控制台演示账号：** `admin` / `admin-demo`（运营），`user` / `user-demo`（普通用户；亦兼容配置里的 `tenant` / `tenant-demo`）。
+**控制台演示账号：** `admin` / `admin-demo`，`user` / `user-demo`。
 
-**未做清单（建议顺序）：** 见 [`.cursor/plan/20261130-remaining-roadmap.md`](./.cursor/plan/20261130-remaining-roadmap.md)（P9 钱包充值 → P10 API Key 落库 → P11 渠道密文 → …）。
+**后续：** P16 OpenSpec 归档；OIDC 完整换票需真实 IdP。见 [`.cursor/plan/20261130-p9-p15.md`](./.cursor/plan/20261130-p9-p15.md)。
 
 ## 仓库结构
 

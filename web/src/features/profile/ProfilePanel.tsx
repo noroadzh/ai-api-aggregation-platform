@@ -14,8 +14,9 @@ export function ProfilePanel() {
   const [error, setError] = useState<string | null>(null)
   const [ok, setOk] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [redeemCode, setRedeemCode] = useState('')
 
-  useEffect(() => {
+  function reloadMe() {
     api
       .get<ConsoleUser>('/api/auth/me')
       .then((u) => {
@@ -23,6 +24,10 @@ export function ProfilePanel() {
         setDisplayName(u.display_name)
       })
       .catch((err: Error) => setError(err.message))
+  }
+
+  useEffect(() => {
+    reloadMe()
   }, [])
 
   async function onSubmit(e: FormEvent) {
@@ -83,6 +88,34 @@ export function ProfilePanel() {
           {busy ? '保存中…' : '保存'}
         </Button>
       </form>
+      {user?.role === 'user' ? (
+        <form
+          className={styles.form}
+          onSubmit={(e) => {
+            e.preventDefault()
+            void (async () => {
+              setBusy(true)
+              setError(null)
+              setOk(null)
+              try {
+                await api.post('/api/tenant/wallet/redeem', { code: redeemCode.trim() })
+                setRedeemCode('')
+                setOk('兑换成功')
+                reloadMe()
+              } catch (err) {
+                setError(err instanceof Error ? err.message : '兑换失败')
+              } finally {
+                setBusy(false)
+              }
+            })()
+          }}
+        >
+          <TextField label="充值码" value={redeemCode} onChange={(e) => setRedeemCode(e.target.value)} required />
+          <Button disabled={busy} type="submit">
+            兑换
+          </Button>
+        </form>
+      ) : null}
     </PageCard>
   )
 }

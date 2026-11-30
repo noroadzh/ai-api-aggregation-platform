@@ -25,16 +25,24 @@ type StreamResult struct {
 	ChannelID string
 }
 
+type ChannelObserver interface {
+	ChannelFailed(channelID string)
+	ChannelOK(channelID string)
+}
+
 type Service struct {
 	Router    port.ChannelRouter
 	Providers port.ProviderRegistry
 	Meter     port.UsageMeter
 	Prices    entity.PriceBook
+	Observer  ChannelObserver
 }
 
 func New(router port.ChannelRouter, providers port.ProviderRegistry, meter port.UsageMeter, prices entity.PriceBook) *Service {
 	return &Service{Router: router, Providers: providers, Meter: meter, Prices: prices}
 }
+
+func (s *Service) SetObserver(o ChannelObserver) { s.Observer = o }
 
 func (s *Service) price(rec *entity.UsageRecord) {
 	if item, ok := policy.FindPrice(s.Prices, rec.ModelAlias); ok {
@@ -64,10 +72,16 @@ func (s *Service) Complete(ctx context.Context, p entity.Principal, requestID st
 		res, err := prov.Chat(ctx, entity.ProviderCredential{BaseURL: ch.BaseURL, APIKey: ch.APIKey}, &chatReq)
 		if err != nil {
 			lastErr = err
+			if s.Observer != nil {
+				s.Observer.ChannelFailed(ch.ID)
+			}
 			if se, ok := err.(StatusError); ok && policy.IsRetryableStatus(se.Status()) {
 				continue
 			}
 			continue
+		}
+		if s.Observer != nil {
+			s.Observer.ChannelOK(ch.ID)
 		}
 		rec := entity.UsageRecord{
 			RequestID: requestID, TenantID: p.TenantID, KeyID: p.KeyID,

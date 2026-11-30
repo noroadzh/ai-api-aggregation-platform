@@ -79,6 +79,9 @@ func (s *Service) Register(username, password, displayName string) (entity.Sessi
 	if err != nil {
 		return entity.Session{}, entity.User{}, err
 	}
+	if u.Status == "pending" {
+		return entity.Session{}, u, nil
+	}
 	sess, err := s.Users.IssueSession(u)
 	return sess, u, err
 }

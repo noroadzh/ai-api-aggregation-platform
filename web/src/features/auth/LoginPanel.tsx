@@ -18,13 +18,17 @@ export function LoginPanel() {
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [allowRegister, setAllowRegister] = useState(false)
+  const [oidcURL, setOidcURL] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     api
-      .get<{ allow_register: boolean }>('/api/auth/config')
-      .then((c) => setAllowRegister(!!c.allow_register))
+      .get<{ allow_register: boolean; oidc_enabled?: boolean; oidc_login_url?: string }>('/api/auth/config')
+      .then((c) => {
+        setAllowRegister(!!c.allow_register)
+        setOidcURL(c.oidc_enabled && c.oidc_login_url ? c.oidc_login_url : null)
+      })
       .catch(() => setAllowRegister(false))
   }, [])
 
@@ -104,6 +108,11 @@ export function LoginPanel() {
             {busy ? '提交中…' : mode === 'login' ? '登录' : '注册并进入'}
           </Button>
         </form>
+        {oidcURL ? (
+          <p className={styles.hint}>
+            <a href={oidcURL}>使用企业 OIDC 登录</a>
+          </p>
+        ) : null}
         <p className={styles.hint}>
           演示：admin / admin-demo（管理）；user / user-demo（用户）
           {!allowRegister ? ' · 当前未开放注册' : ''}

@@ -59,8 +59,8 @@ func (m *Memory) persistUnlocked(ctx context.Context, rec *record) error {
 		rec.CreatedAt = created
 	}
 	_, err := m.db.ExecContext(ctx, `
-INSERT INTO users (id, tenant_id, role, username, password_hash, display_name, balance_micro, currency, status, created_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz)
+INSERT INTO users (id, tenant_id, role, username, password_hash, display_name, balance_micro, currency, status, created_at, email, email_verified, verify_token)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz,$11,$12,$13)
 ON CONFLICT (id) DO UPDATE SET
   tenant_id = EXCLUDED.tenant_id,
   role = EXCLUDED.role,
@@ -69,9 +69,13 @@ ON CONFLICT (id) DO UPDATE SET
   display_name = EXCLUDED.display_name,
   balance_micro = EXCLUDED.balance_micro,
   currency = EXCLUDED.currency,
-  status = EXCLUDED.status`,
+  status = EXCLUDED.status,
+  email = EXCLUDED.email,
+  email_verified = EXCLUDED.email_verified,
+  verify_token = EXCLUDED.verify_token`,
 		rec.ID, rec.TenantID, string(rec.Role), rec.Username, rec.PasswordHash,
 		name, rec.BalanceMicro, rec.Currency, rec.Status, created,
+		rec.Email, rec.EmailVerified, rec.VerifyToken,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert user: %w", err)
@@ -81,7 +85,8 @@ ON CONFLICT (id) DO UPDATE SET
 
 func (m *Memory) loadUnlocked(ctx context.Context) error {
 	rows, err := m.db.QueryContext(ctx, `
-SELECT id, tenant_id, role, username, password_hash, display_name, balance_micro, currency, status, created_at
+SELECT id, tenant_id, role, username, password_hash, display_name, balance_micro, currency, status, created_at,
+       COALESCE(email,''), COALESCE(email_verified,true), COALESCE(verify_token,'')
 FROM users`)
 	if err != nil {
 		return fmt.Errorf("load users: %w", err)
@@ -96,6 +101,7 @@ FROM users`)
 		if err := rows.Scan(
 			&rec.ID, &rec.TenantID, &role, &rec.Username, &rec.PasswordHash,
 			&rec.DisplayName, &rec.BalanceMicro, &rec.Currency, &rec.Status, &created,
+			&rec.Email, &rec.EmailVerified, &rec.VerifyToken,
 		); err != nil {
 			return fmt.Errorf("scan user: %w", err)
 		}
@@ -107,6 +113,9 @@ FROM users`)
 		key := strings.ToLower(rec.Username)
 		m.byUser[key] = rec
 		m.byID[rec.ID] = rec
+		if rec.VerifyToken != "" {
+			m.verifyTokens[rec.VerifyToken] = rec.ID
+		}
 	}
 	return rows.Err()
 }

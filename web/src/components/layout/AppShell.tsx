@@ -15,6 +15,7 @@ const nav: NavItem[] = [
   { to: '/channels', label: '渠道', roles: ['admin'] },
   { to: '/models', label: '模型', roles: ['admin'] },
   { to: '/users', label: '用户', roles: ['admin'] },
+  { to: '/wallet', label: '钱包', roles: ['admin'] },
   { to: '/audit', label: '审计', roles: ['admin'] },
   { to: '/profile', label: '个人中心', roles: ['admin', 'user'] },
 ]

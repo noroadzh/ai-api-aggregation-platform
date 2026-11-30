@@ -2,6 +2,7 @@ package controlstore
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/secrets"
 )
 
 const DefaultTenantID = "tenant_default"
@@ -27,6 +29,8 @@ type Memory struct {
 	invoices  []entity.Invoice
 	keysAuth  *authn.Store
 	onChange  func()
+	db        *sql.DB
+	box       *secrets.Box
 }
 
 func NewMemory(cfg *conf.File, keysAuth *authn.Store, onChange func()) *Memory {
@@ -242,6 +246,10 @@ func (m *Memory) UpsertChannel(in ChannelInput) (entity.ChannelView, error) {
 		m.names[in.ID] = name
 	}
 	m.mu.Unlock()
+	if in.APIKey != "" {
+		_ = m.persistChannelSecret(in.ID, in.APIKey)
+	}
+	_ = m.persistChannelMeta(in.ID, name, in.Provider, in.BaseURL, in.Weight, in.Priority, in.Enabled)
 	m.notify()
 	return entity.ChannelView{
 		ID: in.ID, Name: name, Provider: in.Provider, BaseURL: in.BaseURL,
@@ -369,6 +377,7 @@ func (m *Memory) CreateKey(tenantID, name string) (entity.APIKeyView, string, er
 	m.mu.Unlock()
 	if m.keysAuth != nil {
 		m.keysAuth.Register(id, tid, plain, prefix)
+		_ = m.keysAuth.PersistKey(id, tid, name, plain, prefix, "active")
 	}
 	return view, plain, nil
 }
@@ -409,10 +418,12 @@ func (m *Memory) UpsertInvoice(inv entity.Invoice) {
 	for i := range m.invoices {
 		if m.invoices[i].Period == inv.Period && m.invoices[i].TenantID == inv.TenantID {
 			m.invoices[i] = inv
+			m.persistInvoice(inv)
 			return
 		}
 	}
 	m.invoices = append([]entity.Invoice{inv}, m.invoices...)
+	m.persistInvoice(inv)
 }
 
 func (m *Memory) DeploymentMode() string {

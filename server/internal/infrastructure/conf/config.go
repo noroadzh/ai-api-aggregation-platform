@@ -23,11 +23,25 @@ type File struct {
 	PriceBook    PriceBook     `yaml:"price_book"`
 	Tenants      []Tenant      `yaml:"tenants"`
 	Alerts       Alerts        `yaml:"alerts"`
+	Secrets      Secrets       `yaml:"secrets"`
 }
 
 type Auth struct {
 	AllowRegister      bool  `yaml:"allow_register"`
 	RegisterBonusMicro int64 `yaml:"register_bonus_micro"`
+	RequireEmailVerify bool  `yaml:"require_email_verify"`
+	OIDC               OIDC  `yaml:"oidc"`
+}
+
+type OIDC struct {
+	Issuer       string `yaml:"issuer"`
+	ClientID     string `yaml:"client_id"`
+	ClientSecret string `yaml:"client_secret"`
+	RedirectURL  string `yaml:"redirect_url"`
+}
+
+type Secrets struct {
+	KEK string `yaml:"kek"` // 32-byte hex or passphrase for channel secret encryption
 }
 
 type SeedUser struct {

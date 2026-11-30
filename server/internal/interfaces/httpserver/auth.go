@@ -38,11 +38,16 @@ func (s *Server) withAnySession(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) handleAuthConfig(w http.ResponseWriter, _ *http.Request) {
-	allow := false
+	view := entity.AuthConfigView{}
 	if s.Ctrl != nil && s.Ctrl.Users != nil {
-		allow = s.Ctrl.Users.AllowRegister()
+		view.AllowRegister = s.Ctrl.Users.AllowRegister()
+		view.RequireEmailVerify = s.Ctrl.Users.RequireEmailVerify()
 	}
-	writeJSON(w, http.StatusOK, entity.AuthConfigView{AllowRegister: allow})
+	if s.oidcConfigured() {
+		view.OIDCEnabled = true
+		view.OIDCLoginURL = "/api/auth/oidc/start"
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +61,10 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, u, err := s.Ctrl.LoginUnified(body.Username, body.Password)
 	if err != nil {
+		if err.Error() == "email_unverified" {
+			writeErr(w, http.StatusForbidden, "email_unverified", "email not verified")
+			return
+		}
 		writeErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
 		return
 	}
@@ -93,6 +102,18 @@ func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(u.Username, "register", u.ID, "")
+	if u.Status == "pending" {
+		tok := ""
+		if s.Ctrl.Users != nil {
+			tok = s.Ctrl.Users.PeekVerifyToken(u.Username)
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"pending_verification": true,
+			"verify_token":         tok, // exposed for MVP/dev; production should email only
+			"user":                 u,
+		})
+		return
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"token":        sess.Token,
 		"role":         sess.Role,
