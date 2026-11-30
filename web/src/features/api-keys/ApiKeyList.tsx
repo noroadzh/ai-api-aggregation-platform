@@ -3,6 +3,7 @@ import type { Dayjs } from 'dayjs'
 import dayjs from 'dayjs'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import { DATE_FMT, dateToExpiryISO, formatDate } from '../../lib/date'
 import type { ApiKey, Project } from '../../types/api'
 
 type KeyFormValues = {
@@ -101,7 +102,7 @@ export function ApiKeyList() {
       max_amount_micro: Number(values.max_amount_micro) || 0,
       allowed_models: splitCSV(values.allowed_models),
       allowed_ips: splitCSV(values.allowed_ips),
-      expires_at: values.expires_at ? values.expires_at.toISOString() : undefined,
+      expires_at: dateToExpiryISO(values.expires_at),
       status: values.status,
     }
   }
@@ -156,14 +157,8 @@ export function ApiKeyList() {
       <Form.Item name="allowed_ips" label="允许 IP（逗号分隔，空=全部）">
         <Input placeholder="203.0.113.10" />
       </Form.Item>
-      <Form.Item name="expires_at" label="过期时间">
-        <DatePicker
-          showTime={{ format: 'HH:mm' }}
-          format="YYYY-MM-DD HH:mm"
-          allowClear
-          placeholder="选择过期时间"
-          style={{ width: '100%' }}
-        />
+      <Form.Item name="expires_at" label="过期日期">
+        <DatePicker format={DATE_FMT} allowClear placeholder="选择年月日" style={{ width: '100%' }} />
       </Form.Item>
     </>
   )
@@ -215,8 +210,9 @@ export function ApiKeyList() {
             {
               title: '最近使用',
               dataIndex: 'last_used_at',
-              render: (v?: string) => (v ? dayjs(v).format('YYYY-MM-DD HH:mm') : '—'),
+              render: (v?: string) => formatDate(v),
             },
+
             {
               title: '状态',
               dataIndex: 'status',

@@ -1,7 +1,7 @@
 import { Card, Table, Typography, message } from 'antd'
-import dayjs from 'dayjs'
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import { formatDate } from '../../lib/date'
 import type { AuditEntry } from '../../types/api'
 
 export function AuditList() {
@@ -28,9 +28,9 @@ export function AuditList() {
         locale={{ emptyText: '暂无审计' }}
         columns={[
           {
-            title: '时间',
+            title: '日期',
             dataIndex: 'created_at',
-            render: (t: string) => (t ? dayjs(t).format('YYYY-MM-DD HH:mm:ss') : '—'),
+            render: (t: string) => formatDate(t),
           },
           { title: '操作者', dataIndex: 'actor' },
           { title: '动作', dataIndex: 'action', render: (a: string) => <Typography.Text code>{a}</Typography.Text> },
