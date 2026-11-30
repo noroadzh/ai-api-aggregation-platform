@@ -157,7 +157,13 @@ export function ApiKeyList() {
         <Input placeholder="203.0.113.10" />
       </Form.Item>
       <Form.Item name="expires_at" label="过期时间">
-        <DatePicker showTime style={{ width: '100%' }} />
+        <DatePicker
+          showTime={{ format: 'HH:mm' }}
+          format="YYYY-MM-DD HH:mm"
+          allowClear
+          placeholder="选择过期时间"
+          style={{ width: '100%' }}
+        />
       </Form.Item>
     </>
   )
