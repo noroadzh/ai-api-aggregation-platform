@@ -1,4 +1,4 @@
-# Local PG + Redis for P2+ (ADR 0004). Gateway still defaults to in-memory until wired.
+# Full local stack: Postgres + Redis + Gateway (console on :8080).
 services:
   postgres:
     image: postgres:16-alpine
@@ -10,7 +10,6 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ../server/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aigw -d aigw"]
       interval: 5s
@@ -26,6 +25,24 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      AIGW_POSTGRES_DSN: "postgres://aigw:aigw_dev_change_me@postgres:5432/aigw?sslmode=disable"
+      AIGW_REDIS_ADDR: "redis:6379"
+      AIGW_SECRETS_KEK: "compose-dev-kek-change-me"
+      AIGW_OIDC_ALLOW_DEV_BYPASS: "0"
+      AIGW_EXPOSE_VERIFY_TOKEN: "0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   pgdata:

@@ -61,6 +61,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	if cfg.Auth.OIDC.AllowDevBypass {
+		log.Printf("WARN: auth.oidc.allow_dev_bypass enabled — disable in production")
+	}
+	if cfg.Auth.ExposeVerifyToken {
+		log.Printf("WARN: auth.expose_verify_token enabled — disable in production")
+	}
 
 	auth := authn.NewStore(cfg.APIKeys)
 	router := routing.New(cfg.DomainAliases(), cfg.DomainChannels(), nil)
@@ -176,6 +182,7 @@ func main() {
 	}
 
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)
+	srv.ExposeVerifyToken = cfg.Auth.ExposeVerifyToken
 	srv.SetBalance(bal)
 	srv.SetAudit(audit.NewMemory())
 	srv.SetWallet(wallets)

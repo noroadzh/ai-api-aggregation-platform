@@ -508,6 +508,7 @@ func TestEmailVerifyFlow(t *testing.T) {
 	ctrl.SetUsers(users)
 	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
 	srv := httpserver.New(auth, chat.New(routing.New(nil, nil, nil), reg, meter, cfg.DomainPriceBook()), catalog.New(nil), meter, ctrl, nil)
+	srv.ExposeVerifyToken = true
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 

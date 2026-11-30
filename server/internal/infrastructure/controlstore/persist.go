@@ -28,10 +28,19 @@ func (m *Memory) AttachPersistence(db *sql.DB, box *secrets.Box) error {
 	if err := m.loadKeyViews(ctx); err != nil {
 		return err
 	}
+	if err := m.loadChannelsMeta(ctx); err != nil {
+		return err
+	}
+	if err := m.loadAliasesMeta(ctx); err != nil {
+		return err
+	}
 	if box != nil {
 		if err := m.loadChannelSecrets(ctx, box); err != nil {
 			return err
 		}
+	}
+	if err := m.seedChannelsAndAliases(ctx); err != nil {
+		return err
 	}
 	// Seed channel secrets from in-memory plaintext if table empty and box set.
 	if box != nil {
@@ -182,6 +191,174 @@ func (m *Memory) loadChannelSecrets(ctx context.Context, box *secrets.Box) error
 	for i := range m.channels {
 		if plain, ok := secretsMap[m.channels[i].ID]; ok {
 			m.channels[i].APIKey = plain
+		}
+	}
+	return nil
+}
+
+func (m *Memory) loadChannelsMeta(ctx context.Context) error {
+	rows, err := m.db.QueryContext(ctx, `
+SELECT id, name, provider, base_url, weight, priority, status, config_json FROM channels`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var (
+		chs   []entity.Channel
+		names = map[string]string{}
+	)
+	for rows.Next() {
+		var (
+			ch     entity.Channel
+			name   string
+			status string
+			cfgRaw []byte
+		)
+		if err := rows.Scan(&ch.ID, &name, &ch.Provider, &ch.BaseURL, &ch.Weight, &ch.Priority, &status, &cfgRaw); err != nil {
+			return err
+		}
+		ch.Enabled = status != "disabled"
+		names[ch.ID] = name
+		chs = append(chs, ch)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(chs) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	// Keep API keys from prior memory until secrets load overlays them.
+	keyByID := map[string]string{}
+	for _, c := range m.channels {
+		keyByID[c.ID] = c.APIKey
+	}
+	for i := range chs {
+		if k, ok := keyByID[chs[i].ID]; ok {
+			chs[i].APIKey = k
+		}
+	}
+	m.channels = chs
+	m.names = names
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Memory) loadAliasesMeta(ctx context.Context) error {
+	rows, err := m.db.QueryContext(ctx, `
+SELECT alias, channel_ids, description FROM model_aliases`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var (
+		aliases []entity.ModelAlias
+		meta    = map[string]string{}
+	)
+	for rows.Next() {
+		var (
+			alias, desc string
+			raw         []byte
+		)
+		if err := rows.Scan(&alias, &raw, &desc); err != nil {
+			return err
+		}
+		var ids []string
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &ids)
+		}
+		aliases = append(aliases, entity.ModelAlias{Alias: alias, Channels: ids})
+		meta[alias] = desc
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(aliases) == 0 {
+		return nil
+	}
+	m.mu.Lock()
+	m.aliases = aliases
+	m.aliasMeta = meta
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Memory) persistAlias(in AliasInput) error {
+	if m.db == nil {
+		return nil
+	}
+	raw, _ := json.Marshal(in.ChannelIDs)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = m.db.ExecContext(ctx, `INSERT INTO tenants (id, name) VALUES ('platform', 'platform') ON CONFLICT (id) DO NOTHING`)
+	id := "ma_" + in.Alias
+	_, err := m.db.ExecContext(ctx, `
+INSERT INTO model_aliases (id, tenant_id, alias, channel_ids, description)
+VALUES ($1, 'platform', $2, $3::jsonb, $4)
+ON CONFLICT (tenant_id, alias) DO UPDATE SET
+  channel_ids = EXCLUDED.channel_ids,
+  description = EXCLUDED.description`,
+		id, in.Alias, string(raw), in.Description,
+	)
+	return err
+}
+
+func (m *Memory) deleteChannelDB(id string) {
+	if m.db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = m.db.ExecContext(ctx, `DELETE FROM channels WHERE id=$1`, id)
+}
+
+func (m *Memory) deleteAliasDB(alias string) {
+	if m.db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = m.db.ExecContext(ctx, `DELETE FROM model_aliases WHERE alias=$1 AND tenant_id='platform'`, alias)
+}
+
+func (m *Memory) seedChannelsAndAliases(ctx context.Context) error {
+	var n int
+	if err := m.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM channels`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		m.mu.RLock()
+		chs := append([]entity.Channel(nil), m.channels...)
+		names := map[string]string{}
+		for k, v := range m.names {
+			names[k] = v
+		}
+		m.mu.RUnlock()
+		for _, ch := range chs {
+			name := names[ch.ID]
+			if name == "" {
+				name = ch.ID
+			}
+			if err := m.persistChannelMeta(ch.ID, name, ch.Provider, ch.BaseURL, ch.Weight, ch.Priority, ch.Enabled); err != nil {
+				return err
+			}
+		}
+	}
+	if err := m.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM model_aliases`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		m.mu.RLock()
+		aliases := append([]entity.ModelAlias(nil), m.aliases...)
+		meta := map[string]string{}
+		for k, v := range m.aliasMeta {
+			meta[k] = v
+		}
+		m.mu.RUnlock()
+		for _, a := range aliases {
+			if err := m.persistAlias(AliasInput{Alias: a.Alias, ChannelIDs: a.Channels, Description: meta[a.Alias]}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

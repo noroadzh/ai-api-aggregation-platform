@@ -67,6 +67,7 @@ func startHarness(t *testing.T, upstreamURL string, client *http.Client, mutate 
 	users := userstore.NewMemory(cfg)
 	ctrl.SetUsers(users)
 	srv := httpserver.New(auth, chatSvc, catalog.New(cfg.DomainAliases()), meter, ctrl, nil)
+	srv.ExposeVerifyToken = cfg.Auth.ExposeVerifyToken
 	srv.SetAudit(audit.NewMemory())
 	wallets := wallet.New()
 	srv.SetWallet(wallets)

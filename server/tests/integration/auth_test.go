@@ -40,6 +40,7 @@ func TestITAuthLoginRegister(t *testing.T) {
 func TestITEmailVerifyAndOIDCDev(t *testing.T) {
 	h := startHarness(t, "http://example.invalid", nil, func(cfg *conf.File) {
 		cfg.Auth.RequireEmailVerify = true
+		cfg.Auth.ExposeVerifyToken = true
 		cfg.Auth.OIDC = conf.OIDC{
 			Issuer: "https://idp.example", ClientID: "cli", RedirectURL: "http://localhost/cb",
 			AllowDevBypass: true,

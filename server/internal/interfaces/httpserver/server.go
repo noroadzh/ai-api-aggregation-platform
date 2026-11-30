@@ -30,10 +30,11 @@ type Server struct {
 	Balance   port.BalanceBook
 	Audit     port.AuditLog
 	Alerter   port.Alerter
-	Wallet    *wallet.Store
-	OIDC      *conf.OIDC
-	Mux       *http.ServeMux
-	ready     readyState
+	Wallet            *wallet.Store
+	OIDC              *conf.OIDC
+	ExposeVerifyToken bool
+	Mux               *http.ServeMux
+	ready             readyState
 }
 
 func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Service, meter port.UsageMeter, ctrl *control.Service, rl port.RateLimiter) *Server {

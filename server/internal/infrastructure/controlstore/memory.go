@@ -184,15 +184,22 @@ func (m *Memory) ListChannels() []entity.ChannelView {
 func (m *Memory) SetChannelEnabled(id string, enabled bool) bool {
 	m.mu.Lock()
 	found := false
+	var ch entity.Channel
+	name := id
 	for i := range m.channels {
 		if m.channels[i].ID == id {
 			m.channels[i].Enabled = enabled
+			ch = m.channels[i]
+			if n, ok := m.names[id]; ok {
+				name = n
+			}
 			found = true
 			break
 		}
 	}
 	m.mu.Unlock()
 	if found {
+		_ = m.persistChannelMeta(ch.ID, name, ch.Provider, ch.BaseURL, ch.Weight, ch.Priority, ch.Enabled)
 		m.notify()
 	}
 	return found
@@ -273,6 +280,7 @@ func (m *Memory) DeleteChannel(id string) bool {
 	m.channels = append(m.channels[:idx], m.channels[idx+1:]...)
 	delete(m.names, id)
 	m.mu.Unlock()
+	m.deleteChannelDB(id)
 	m.notify()
 	return true
 }
@@ -314,6 +322,7 @@ func (m *Memory) UpsertAlias(in AliasInput) (entity.ModelAliasView, error) {
 	}
 	m.aliasMeta[in.Alias] = in.Description
 	m.mu.Unlock()
+	_ = m.persistAlias(in)
 	m.notify()
 	return entity.ModelAliasView{
 		ID: "ma_" + in.Alias, Alias: in.Alias, ChannelIDs: append([]string(nil), in.ChannelIDs...),
@@ -337,6 +346,7 @@ func (m *Memory) DeleteAlias(alias string) bool {
 	m.aliases = append(m.aliases[:idx], m.aliases[idx+1:]...)
 	delete(m.aliasMeta, alias)
 	m.mu.Unlock()
+	m.deleteAliasDB(alias)
 	m.notify()
 	return true
 }

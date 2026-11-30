@@ -12,6 +12,10 @@ web/dist/
 *.pem
 *.key
 !*.example.key
+server/configs/gateway.local.yaml
+server/configs/*.local.yaml
+!server/configs/*.local.example.yaml
+
 
 # Go
 server/bin/

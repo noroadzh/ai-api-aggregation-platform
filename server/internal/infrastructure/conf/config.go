@@ -3,6 +3,7 @@ package conf
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"gopkg.in/yaml.v3"
@@ -30,7 +31,9 @@ type Auth struct {
 	AllowRegister      bool  `yaml:"allow_register"`
 	RegisterBonusMicro int64 `yaml:"register_bonus_micro"`
 	RequireEmailVerify bool  `yaml:"require_email_verify"`
-	OIDC               OIDC  `yaml:"oidc"`
+	// ExposeVerifyToken returns verify_token in register JSON (local only). Prefer email delivery in prod.
+	ExposeVerifyToken bool `yaml:"expose_verify_token"`
+	OIDC              OIDC `yaml:"oidc"`
 }
 
 type OIDC struct {
@@ -173,7 +176,35 @@ func Load(path string) (*File, error) {
 			f.Channels[i].Weight = 1
 		}
 	}
+	f.ApplyEnv()
 	return &f, nil
+}
+
+// ApplyEnv overlays operational secrets from environment (12-factor).
+// AIGW_POSTGRES_DSN, AIGW_REDIS_ADDR, AIGW_SECRETS_KEK,
+// AIGW_OIDC_ALLOW_DEV_BYPASS=0|1, AIGW_EXPOSE_VERIFY_TOKEN=0|1
+func (f *File) ApplyEnv() {
+	if v := os.Getenv("AIGW_POSTGRES_DSN"); v != "" {
+		f.Postgres.DSN = v
+	}
+	if v := os.Getenv("AIGW_REDIS_ADDR"); v != "" {
+		f.Redis.Addr = v
+	}
+	if v := os.Getenv("AIGW_SECRETS_KEK"); v != "" {
+		f.Secrets.KEK = v
+	}
+	switch strings.ToLower(os.Getenv("AIGW_OIDC_ALLOW_DEV_BYPASS")) {
+	case "1", "true", "yes":
+		f.Auth.OIDC.AllowDevBypass = true
+	case "0", "false", "no":
+		f.Auth.OIDC.AllowDevBypass = false
+	}
+	switch strings.ToLower(os.Getenv("AIGW_EXPOSE_VERIFY_TOKEN")) {
+	case "1", "true", "yes":
+		f.Auth.ExposeVerifyToken = true
+	case "0", "false", "no":
+		f.Auth.ExposeVerifyToken = false
+	}
 }
 
 func (f *File) DomainChannels() []entity.Channel {

@@ -33,7 +33,9 @@
 
 **规格：** 主规格见 [`openspec/specs/`](./openspec/specs/)；已实现 change 均已归档。可观测说明 [`docs/04-运维与运营/可观测性.md`](./docs/04-运维与运营/可观测性.md)。OIDC 本地可用 `auth.oidc.allow_dev_bypass`（`code=dev&email=`）。
 
-**测试：** 用例编写说明与用例文档见 [`docs/05-测试/`](./docs/05-测试/)；自动化：`cd server && go test ./...`（含 `tests/integration`），`cd web && npm test`。
+**测试：** 用例编写说明与用例文档见 [`docs/05-测试/`](./docs/05-测试/)；自动化：`cd server && go test ./...`（含 `tests/integration`），`cd web && npm test`；CI：`.github/workflows/ci.yml`。
+
+**一键本地栈：** `cd deploy && docker compose up -d --build` → `http://localhost:8080`；持久化验收 `./scripts/acceptance-persist.sh`；安全见 [`docs/03-交付实施/安全配置要点.md`](./docs/03-交付实施/安全配置要点.md)。
 
 ## 仓库结构
 

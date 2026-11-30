@@ -103,15 +103,15 @@ func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(u.Username, "register", u.ID, "")
 	if u.Status == "pending" {
-		tok := ""
-		if s.Ctrl.Users != nil {
-			tok = s.Ctrl.Users.PeekVerifyToken(u.Username)
-		}
-		writeJSON(w, http.StatusCreated, map[string]any{
+		out := map[string]any{
 			"pending_verification": true,
-			"verify_token":         tok, // exposed for MVP/dev; production should email only
 			"user":                 u,
-		})
+		}
+		// Only expose token when explicitly enabled (local/dev). Production should email the link.
+		if s.ExposeVerifyToken && s.Ctrl.Users != nil {
+			out["verify_token"] = s.Ctrl.Users.PeekVerifyToken(u.Username)
+		}
+		writeJSON(w, http.StatusCreated, out)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{

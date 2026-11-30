@@ -33,16 +33,24 @@
 ### P17
 - [x] README 进度与账号、指向本计划
 
-## 下一轮建议（未做部分开发计划）
+## 硬化轮（2026-11-30）
 
-| 序 | 目标 | 关键交付 | 预估 |
-|---|---|---|---|
-| **P9** | 钱包/充值码 MVP | 充值码表 + 兑换 API；调账审计；控制台余额/兑换入口 | 1–2d |
-| **P10** | API Key 落 PG | `api_keys` 读写与数据面 `authn` 同源；控制台创建仍一次性明文 | 1–2d |
-| **P11** | 渠道密钥加密 | `channel_secrets` + 本地 KEK；列表仍脱敏；YAML 仅启动种子 | 1–2d |
-| **P12** | 账单落库 | invoices/usage 读 PG；重建发票写库 | 1d |
-| **P16** | OpenSpec 归档 | archive user-console-auth + P7/P8；sync 主规格 | 0.5d |
-| P13–P15 | 可观测 / 告警规则 / OIDC | 按企业节奏 | 另排 |
+| 项 | 状态 |
+|---|---|
+| Compose 全栈 Gateway+PG+Redis | 已做（`deploy/`） |
+| CI GitHub Actions | 已做 |
+| env 覆盖 DSN/KEK + 安全开关 | 已做 |
+| 渠道/别名元数据落 PG | 已做 |
+| 验收脚本 register→login | 已做（`scripts/acceptance-persist.sh`） |
+
+## 仍可继续
+
+| 序 | 目标 | 说明 |
+|---|---|---|
+| H1 | 真实 OIDC IdP 联调 + JWKS | Keycloak Compose profile |
+| H2 | 会话 Redis 化 | 重启不掉登录 |
+| H3 | Grafana 仪表盘样例 | 抓 `/metrics` |
+| H4 | Playwright E2E | 控制台冒烟 |
 
 ### P9 验收要点
 - 管理员生成充值码；用户兑换后 `balance_micro` 增加且有审计

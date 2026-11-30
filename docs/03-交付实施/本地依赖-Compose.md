@@ -1,45 +1,50 @@
-# 本地依赖：PostgreSQL + Redis
+# 本地依赖与一键 Compose
 
-依据 [ADR 0004](../adr/0004-postgres-redis.md) 与 OpenSpec `persistence-postgres-redis`。
+依据 [ADR 0004](../adr/0004-postgres-redis.md)。
 
-## 启动依赖
+## 一键全栈（推荐）
 
 ```bash
 cd deploy
-docker compose up -d
+docker compose up -d --build
 ```
 
-| 服务 | 地址 | 凭据 |
+| 服务 | 地址 | 说明 |
 |---|---|---|
+| Gateway + 控制台 | `http://localhost:8080` | 健康检查 `/healthz`，就绪 `/readyz`，指标 `/metrics` |
 | Postgres | `localhost:5432` | `aigw` / `aigw_dev_change_me`，库 `aigw` |
 | Redis | `localhost:6379` | 无密码 |
 
-`server/migrations/001_init.sql` 在 Compose 首次初始化时挂载执行；Gateway 启动时若配置了 DSN 会再执行一次（`IF NOT EXISTS` 幂等）。
+演示账号：`admin` / `admin-demo`，`user` / `user-demo`。
 
-## 启用 Gateway 持久化
+### 环境变量（覆盖配置）
 
-编辑 `server/configs/gateway.local.yaml`（勿提交密钥）：
+| 变量 | 作用 |
+|---|---|
+| `AIGW_POSTGRES_DSN` | Postgres DSN |
+| `AIGW_REDIS_ADDR` | Redis 地址 |
+| `AIGW_SECRETS_KEK` | 渠道密钥加密 KEK |
+| `AIGW_OIDC_ALLOW_DEV_BYPASS` | `0/1`，生产必须 `0` |
+| `AIGW_EXPOSE_VERIFY_TOKEN` | `0/1`，生产必须 `0`（验证码勿回显） |
 
-```yaml
-listen_addr: ":8080"
-deployment:
-  mode: private
-postgres:
-  dsn: "postgres://aigw:aigw_dev_change_me@127.0.0.1:5432/aigw?sslmode=disable"
-redis:
-  addr: "127.0.0.1:6379"
-rate_limit:
-  rpm: 120
-# …其余 api_keys / channels 同 example
-```
+### 持久化验收
 
 ```bash
-cd server
-go run ./cmd/gateway -config configs/gateway.local.yaml -migrations migrations
-curl -s http://127.0.0.1:8080/readyz   # 依赖就绪 → ok
+chmod +x scripts/acceptance-persist.sh
+BASE=http://127.0.0.1:8080 ./scripts/acceptance-persist.sh
+# 按脚本提示重启 gateway 容器后再 login 同一用户
+docker compose -f deploy/docker-compose.yml restart gateway
 ```
 
-未配置 `postgres.dsn` / `redis.addr` 时：用量与限流仍为内存；`/readyz` 直接 200。
+## 仅依赖（本机跑 Gateway）
+
+```bash
+cd deploy
+docker compose up -d postgres redis
+cp server/configs/gateway.local.example.yaml server/configs/gateway.local.yaml
+cd server
+go run ./cmd/gateway -config configs/gateway.local.yaml -migrations migrations -web ../web/dist
+```
 
 ## 双形态
 
@@ -49,5 +54,6 @@ curl -s http://127.0.0.1:8080/readyz   # 依赖就绪 → ok
 
 ## 现状边界
 
-- **已接线：** usage → PG；RPM+TPM 限流 → Redis（或内存）；余额熔断（可选）；`/readyz`；租户硬隔离（控制面谓词）
-- **仍内存：** 控制面会话、渠道、Key 元数据（后续 change 再迁库）
+- **已接线：** 用户 / API Key / 账单 / 渠道元数据与密文 / 充值码（有 DSN）；RPM+TPM（Redis 或内存）；`/readyz`
+- **仍内存：** 控制面会话（重启需重新登录）
+- **安全默认：** Compose 关闭 OIDC dev bypass 与 verify_token 回显

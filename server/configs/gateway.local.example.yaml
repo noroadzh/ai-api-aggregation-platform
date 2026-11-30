@@ -1,0 +1,57 @@
+# Copy to gateway.local.yaml (gitignored) for host-run against deploy/ compose deps.
+listen_addr: ":8080"
+deployment:
+  mode: private
+
+auth:
+  allow_register: true
+  expose_verify_token: true # local only
+  oidc:
+    allow_dev_bypass: false
+
+postgres:
+  dsn: "postgres://aigw:aigw_dev_change_me@127.0.0.1:5432/aigw?sslmode=disable"
+redis:
+  addr: "127.0.0.1:6379"
+
+secrets:
+  kek: "local-dev-kek-change-me"
+
+rate_limit:
+  rpm: 120
+  tpm: 200000
+
+# Prefer env in real use:
+#   export AIGW_POSTGRES_DSN=...
+#   export AIGW_REDIS_ADDR=...
+#   export AIGW_SECRETS_KEK=...
+
+users:
+  - username: admin
+    password: admin-demo
+    role: admin
+    tenant_id: platform
+  - username: user
+    password: user-demo
+    role: user
+    tenant_id: tenant_default
+    balance_micro: 100000000
+
+api_keys:
+  - id: key_demo
+    tenant_id: tenant_default
+    key: sk-demo-local-change-me
+    prefix: sk-demo
+
+model_aliases:
+  - alias: gpt-demo
+    channels: [ch_openai]
+
+channels:
+  - id: ch_openai
+    provider: openai
+    base_url: https://api.openai.com
+    api_key: sk-upstream-openai-placeholder
+    weight: 1
+    priority: 1
+    enabled: true

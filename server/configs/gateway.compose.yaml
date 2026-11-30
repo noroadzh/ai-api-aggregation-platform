@@ -1,0 +1,72 @@
+# Used by deploy/docker-compose gateway service. Secrets via env overlays.
+listen_addr: ":8080"
+
+deployment:
+  mode: private
+
+auth:
+  allow_register: true
+  register_bonus_micro: 0
+  require_email_verify: false
+  expose_verify_token: false
+  oidc:
+    allow_dev_bypass: false
+
+postgres:
+  dsn: "postgres://aigw:aigw_dev_change_me@postgres:5432/aigw?sslmode=disable"
+redis:
+  addr: "redis:6379"
+
+secrets:
+  kek: "compose-dev-kek-change-me"
+
+rate_limit:
+  rpm: 120
+  tpm: 200000
+
+tenants:
+  - id: tenant_default
+    balance_micro: 100000000
+    currency: USD
+
+price_book:
+  id: pb_default
+  version: v1
+  items:
+    - model: gpt-demo
+      currency: USD
+      prompt_micro_per_1k: 500
+      completion_micro_per_1k: 1500
+
+users:
+  - username: admin
+    password: admin-demo
+    display_name: 管理员
+    role: admin
+    tenant_id: platform
+  - username: user
+    password: user-demo
+    display_name: 演示用户
+    role: user
+    tenant_id: tenant_default
+    balance_micro: 100000000
+    currency: USD
+
+api_keys:
+  - id: key_demo
+    tenant_id: tenant_default
+    key: sk-demo-local-change-me
+    prefix: sk-demo
+
+model_aliases:
+  - alias: gpt-demo
+    channels: [ch_openai]
+
+channels:
+  - id: ch_openai
+    provider: openai
+    base_url: https://api.openai.com
+    api_key: sk-upstream-openai-placeholder
+    weight: 100
+    priority: 10
+    enabled: true
