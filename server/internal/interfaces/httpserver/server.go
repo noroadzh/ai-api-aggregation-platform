@@ -11,24 +11,29 @@ import (
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/catalog"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/chat"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/control"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/errs"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/ratelimit"
 )
 
 type Server struct {
-	Auth     port.Authenticator
-	Chat     *chat.Service
-	Catalog  *catalog.Service
-	Meter    port.UsageMeter
-	Mux      *http.ServeMux
+	Auth      port.Authenticator
+	Chat      *chat.Service
+	Catalog   *catalog.Service
+	Meter     port.UsageMeter
+	Ctrl      *control.Service
+	RateLimit *ratelimit.Memory
+	Mux       *http.ServeMux
 }
 
-func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Service, meter port.UsageMeter) *Server {
-	s := &Server{Auth: auth, Chat: chatSvc, Catalog: catalogSvc, Meter: meter, Mux: http.NewServeMux()}
+func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Service, meter port.UsageMeter, ctrl *control.Service, rl *ratelimit.Memory) *Server {
+	s := &Server{Auth: auth, Chat: chatSvc, Catalog: catalogSvc, Meter: meter, RateLimit: rl, Mux: http.NewServeMux()}
 	s.Mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.Mux.HandleFunc("GET /v1/models", s.withAuth(s.handleModels))
 	s.Mux.HandleFunc("POST /v1/chat/completions", s.withAuth(s.handleChat))
+	s.mountControl(ctrl)
 	return s
 }
 
@@ -48,6 +53,10 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 		p, err := s.Auth.AuthenticateBearer(r.Header.Get("Authorization"))
 		if err != nil {
 			writeErr(w, http.StatusUnauthorized, "invalid_api_key", "Invalid API key")
+			return
+		}
+		if s.RateLimit != nil && !s.RateLimit.Allow(p.KeyID) {
+			writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "rate limit exceeded")
 			return
 		}
 		ctx := context.WithValue(r.Context(), principalKey, p)

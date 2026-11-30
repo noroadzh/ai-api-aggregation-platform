@@ -27,3 +27,15 @@ func (m *Memory) Get(requestID string) (entity.UsageRecord, bool) {
 	r, ok := m.byID[requestID]
 	return r, ok
 }
+
+func (m *Memory) List(tenantID string) []entity.UsageRecord {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]entity.UsageRecord, 0, len(m.byID))
+	for _, r := range m.byID {
+		if tenantID == "" || r.TenantID == tenantID {
+			out = append(out, r)
+		}
+	}
+	return out
+}

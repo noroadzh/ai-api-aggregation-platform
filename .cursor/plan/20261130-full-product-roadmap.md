@@ -1,0 +1,26 @@
+# 全量产品推进路线（建议序）
+
+> 用户授权：按建议顺序做完功能与页面。本文件为总路线；每片另有 OpenSpec change + 本目录子 plan。
+
+## 顺序
+
+| 片 | Change（拟） | 交付 | 状态 |
+|---|---|---|---|
+| P1 | `control-plane-console-mvp` | `/api/admin|tenant` 最小集 + 控制台脱 mock 接线 + 会话登录 | **已完成（待归档）** |
+| P2 | `persistence-postgres-redis` | PG schema/迁移、用量落库、Redis 限流骨架、Compose | **Compose+SQL 已落；运行时接线待办** |
+| P3 | `billing-pricebook-mvp` | 价目、micro 批价、账单生成、控制台账单真数据 | **占位**：用量按 token×10 micro 估算；价目表/出账引擎未做 |
+| P4 | `quota-ratelimit-mvp` | RPM/TPM/余额拒绝、错误码对齐 | **部分**：内存 RPM=120；无 TPM/余额 |
+| P5 | `dual-form-deploy` | `deployment.mode`、租户隔离验收、Compose 手册 | **部分**：`deployment.mode` + `/api/admin/deployment`；无硬隔离验收 |
+| P6 | `ops-observability` | 审计、告警 webhook、对账导出 | 待办 |
+
+## P1 范围（本轮）
+
+- Admin：channels CRUD（脱敏）、model-aliases CRUD  
+- Tenant：API keys 创建/列表/吊销（明文一次）、usage 汇总+明细、invoices 列表（可先空/占位）  
+- Auth：`POST /api/admin/login`、`POST /api/tenant/login`（演示账号，签发会话 token）  
+- `web/`：Auth 调真实登录；features 调真实 API；保留降级提示  
+- 存储：进程内可写仓储（为 P2 换 PG 留 port）
+
+## 非本轮
+
+PG/Redis 真落库、完整出账引擎、SaaS 注册、M4 风控。

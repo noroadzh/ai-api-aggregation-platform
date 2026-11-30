@@ -1,25 +1,37 @@
+import { useEffect, useState } from 'react'
+import { api } from '../../api/client'
 import { Badge } from '../../components/ui/Badge'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { PageCard } from '../../components/ui/PageCard'
-import { mockInvoices } from '../../mocks/data'
+import type { Invoice } from '../../types/api'
 import styles from './BillingList.module.css'
 
 function formatMicro(amountMicro: number, currency: string): string {
   return `${currency} ${(amountMicro / 1_000_000).toFixed(2)}`
 }
 
-const statusLabel = {
+const statusLabel: Record<string, string> = {
   draft: '草稿',
   issued: '已出账',
   paid: '已支付',
-} as const
+}
 
 export function BillingList() {
+  const [invoices, setInvoices] = useState<Invoice[]>([])
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api
+      .get<Invoice[]>('/api/tenant/invoices')
+      .then(setInvoices)
+      .catch((err: Error) => setError(err.message))
+  }, [])
+
   return (
-    <PageCard title="账单" description="周期账单（mock）。金额由 micro 换算展示；币种遵循租户记账币种。">
-      {mockInvoices.length === 0 ? (
-        <EmptyState title="暂无账单">账期结束后将生成汇总账单。</EmptyState>
-      ) : (
+    <PageCard title="账单" description="种子账单数据；完整批价在 P3 落地。">
+      {error ? <p className={styles.hint}>{error}</p> : null}
+      {!error && invoices.length === 0 ? <EmptyState title="暂无账单">账期结束后将生成汇总。</EmptyState> : null}
+      {invoices.length > 0 ? (
         <table className={styles.table}>
           <thead>
             <tr>
@@ -30,21 +42,21 @@ export function BillingList() {
             </tr>
           </thead>
           <tbody>
-            {mockInvoices.map((inv) => (
+            {invoices.map((inv) => (
               <tr key={inv.id}>
                 <td>{inv.period}</td>
                 <td className={styles.mono}>{inv.id}</td>
                 <td>{formatMicro(inv.amount_micro, inv.currency)}</td>
                 <td>
                   <Badge tone={inv.status === 'paid' ? 'success' : inv.status === 'issued' ? 'accent' : 'neutral'}>
-                    {statusLabel[inv.status]}
+                    {statusLabel[inv.status] ?? inv.status}
                   </Badge>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-      )}
+      ) : null}
     </PageCard>
   )
 }

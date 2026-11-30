@@ -1,7 +1,7 @@
 export type Channel = {
   id: string
   name: string
-  provider: 'openai' | 'anthropic'
+  provider: 'openai' | 'anthropic' | string
   base_url: string
   weight: number
   priority: number
@@ -19,7 +19,7 @@ export type ApiKey = {
   id: string
   name: string
   prefix: string
-  status: 'active' | 'revoked'
+  status: 'active' | 'revoked' | string
   created_at: string
 }
 
@@ -29,22 +29,23 @@ export type UsageRow = {
   channel_id: string
   prompt_tokens: number
   completion_tokens: number
-  status: 'ok' | 'error'
-  created_at: string
+  status: string
+  created_at?: string
 }
 
 export type UsageSummary = {
   request_count: number
   prompt_tokens: number
   completion_tokens: number
-  currency: 'USD' | 'CNY'
+  currency: 'USD' | 'CNY' | string
   amount_micro: number
+  rows?: UsageRow[]
 }
 
 export type Invoice = {
   id: string
   period: string
-  currency: 'USD' | 'CNY'
+  currency: 'USD' | 'CNY' | string
   amount_micro: number
-  status: 'draft' | 'issued' | 'paid'
+  status: 'draft' | 'issued' | 'paid' | string
 }

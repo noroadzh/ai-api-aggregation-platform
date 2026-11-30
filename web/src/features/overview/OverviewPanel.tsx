@@ -1,20 +1,18 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import { PageCard } from '../../components/ui/PageCard'
 import { Badge } from '../../components/ui/Badge'
+import { PageCard } from '../../components/ui/PageCard'
 import { useAuth } from '../auth/AuthContext'
-import { mockChannels, mockKeys, mockUsageSummary } from '../../mocks/data'
+import type { Channel, UsageSummary } from '../../types/api'
 import styles from './OverviewPanel.module.css'
-
-function formatMicro(amountMicro: number, currency: string): string {
-  return `${currency} ${(amountMicro / 1_000_000).toFixed(2)}`
-}
 
 export function OverviewPanel() {
   const { session } = useAuth()
   const role = session!.role
   const [health, setHealth] = useState<string | null>(null)
   const [healthError, setHealthError] = useState<string | null>(null)
+  const [channelCount, setChannelCount] = useState<string>('—')
+  const [usageCount, setUsageCount] = useState<string>('—')
 
   useEffect(() => {
     let cancelled = false
@@ -32,59 +30,67 @@ export function OverviewPanel() {
           setHealth(null)
         }
       })
+
+    if (role === 'operator') {
+      api
+        .get<Channel[]>('/api/admin/channels')
+        .then((chs) => {
+          if (!cancelled) {
+            const enabled = chs.filter((c) => c.enabled).length
+            setChannelCount(`${enabled} / ${chs.length}`)
+          }
+        })
+        .catch(() => undefined)
+      api
+        .get<UsageSummary>('/api/admin/usage')
+        .then((u) => {
+          if (!cancelled) setUsageCount(String(u.request_count))
+        })
+        .catch(() => undefined)
+    } else {
+      api
+        .get<UsageSummary>('/api/tenant/usage')
+        .then((u) => {
+          if (!cancelled) setUsageCount(String(u.request_count))
+        })
+        .catch(() => undefined)
+    }
+
     return () => {
       cancelled = true
     }
-  }, [])
-
-  const enabledChannels = mockChannels.filter((c) => c.enabled).length
-  const activeKeys = mockKeys.filter((k) => k.status === 'active').length
+  }, [role])
 
   return (
     <PageCard
       title="总览"
-      description={
-        role === 'operator'
-          ? '运营视角：网关健康与渠道可用性（部分指标为 mock）。'
-          : '租户视角：用量与凭证概况（部分指标为 mock）。'
-      }
+      description={role === 'operator' ? '运营视角：健康与渠道。' : '租户视角：用量概况。'}
     >
       <div className={styles.grid}>
         <div className={styles.metric}>
           <span>网关健康</span>
           <strong>{healthError ? '不可用' : (health ?? '检查中…')}</strong>
-          {healthError ? (
-            <p className={styles.hint}>
-              未连上 Gateway（{healthError}）。可本地启动 `server` 后刷新。
-            </p>
-          ) : (
-            <Badge tone="success">/healthz</Badge>
-          )}
+          {healthError ? <p className={styles.hint}>{healthError}</p> : <Badge tone="success">/healthz</Badge>}
         </div>
         {role === 'operator' ? (
           <div className={styles.metric}>
             <span>启用渠道</span>
-            <strong>
-              {enabledChannels} / {mockChannels.length}
-            </strong>
-            <Badge tone="accent">mock</Badge>
+            <strong>{channelCount}</strong>
           </div>
         ) : (
           <div className={styles.metric}>
-            <span>有效 API Key</span>
-            <strong>{activeKeys}</strong>
-            <Badge tone="accent">mock</Badge>
+            <span>会话租户</span>
+            <strong>{session!.tenantId}</strong>
           </div>
         )}
         <div className={styles.metric}>
-          <span>本月请求</span>
-          <strong>{mockUsageSummary.request_count.toLocaleString()}</strong>
-          <Badge tone="accent">mock</Badge>
+          <span>计量请求数</span>
+          <strong>{usageCount}</strong>
         </div>
         <div className={styles.metric}>
-          <span>{role === 'tenant' ? '本月预估费用' : '计量金额（演示）'}</span>
-          <strong>{formatMicro(mockUsageSummary.amount_micro, mockUsageSummary.currency)}</strong>
-          <Badge tone="accent">mock</Badge>
+          <span>登录用户</span>
+          <strong>{session!.username}</strong>
+          <Badge tone="accent">{session!.role}</Badge>
         </div>
       </div>
     </PageCard>

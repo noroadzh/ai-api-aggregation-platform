@@ -1,7 +1,10 @@
+import { useEffect, useState } from 'react'
+import { api } from '../../api/client'
 import { Badge } from '../../components/ui/Badge'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { PageCard } from '../../components/ui/PageCard'
-import { mockUsageRows, mockUsageSummary } from '../../mocks/data'
+import { useAuth } from '../auth/AuthContext'
+import type { UsageSummary as UsageSummaryType } from '../../types/api'
 import styles from './UsageSummary.module.css'
 
 function formatMicro(amountMicro: number, currency: string): string {
@@ -9,37 +12,51 @@ function formatMicro(amountMicro: number, currency: string): string {
 }
 
 export function UsageSummary() {
-  const summary = mockUsageSummary
-  const rows = mockUsageRows
+  const { session } = useAuth()
+  const [summary, setSummary] = useState<UsageSummaryType | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const path = session?.role === 'operator' ? '/api/admin/usage' : '/api/tenant/usage'
+    api
+      .get<UsageSummaryType>(path)
+      .then(setSummary)
+      .catch((err: Error) => setError(err.message))
+  }, [session?.role])
+
+  const rows = summary?.rows ?? []
 
   return (
-    <PageCard title="用量" description="汇总与明细来自 mock；接控制面后按租户/时间筛选。">
-      <div className={styles.grid}>
-        <div>
-          <span>请求数</span>
-          <strong>{summary.request_count.toLocaleString()}</strong>
+    <PageCard title="用量" description="来自 Gateway 内存计量；P2 将落库 PostgreSQL。">
+      {error ? <p className={styles.hint}>{error}</p> : null}
+      {summary ? (
+        <div className={styles.grid}>
+          <div>
+            <span>请求数</span>
+            <strong>{summary.request_count.toLocaleString()}</strong>
+          </div>
+          <div>
+            <span>Prompt tokens</span>
+            <strong>{summary.prompt_tokens.toLocaleString()}</strong>
+          </div>
+          <div>
+            <span>Completion tokens</span>
+            <strong>{summary.completion_tokens.toLocaleString()}</strong>
+          </div>
+          <div>
+            <span>计费金额</span>
+            <strong>{formatMicro(summary.amount_micro, summary.currency)}</strong>
+          </div>
         </div>
-        <div>
-          <span>Prompt tokens</span>
-          <strong>{summary.prompt_tokens.toLocaleString()}</strong>
-        </div>
-        <div>
-          <span>Completion tokens</span>
-          <strong>{summary.completion_tokens.toLocaleString()}</strong>
-        </div>
-        <div>
-          <span>计费金额</span>
-          <strong>{formatMicro(summary.amount_micro, summary.currency)}</strong>
-        </div>
-      </div>
+      ) : null}
 
-      {rows.length === 0 ? (
-        <EmptyState title="暂无用量明细">发起 Chat 请求后将在此展示。</EmptyState>
-      ) : (
+      {!error && summary && rows.length === 0 ? (
+        <EmptyState title="暂无用量明细">发起 Chat 后将出现 request 级记录。</EmptyState>
+      ) : null}
+      {rows.length > 0 ? (
         <table className={styles.table}>
           <thead>
             <tr>
-              <th>时间</th>
               <th>Request ID</th>
               <th>模型</th>
               <th>渠道</th>
@@ -50,7 +67,6 @@ export function UsageSummary() {
           <tbody>
             {rows.map((row) => (
               <tr key={row.request_id}>
-                <td>{new Date(row.created_at).toLocaleString()}</td>
                 <td className={styles.mono}>{row.request_id}</td>
                 <td>{row.model_alias}</td>
                 <td className={styles.mono}>{row.channel_id}</td>
@@ -58,13 +74,15 @@ export function UsageSummary() {
                   {row.prompt_tokens} / {row.completion_tokens}
                 </td>
                 <td>
-                  <Badge tone={row.status === 'ok' ? 'success' : 'danger'}>{row.status}</Badge>
+                  <Badge tone={row.status === 'ok' || row.status === 'success' ? 'success' : 'danger'}>
+                    {row.status}
+                  </Badge>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-      )}
+      ) : null}
     </PageCard>
   )
 }

@@ -1,29 +1,46 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { api } from '../../api/client'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { PageCard } from '../../components/ui/PageCard'
-import { mockChannels, toggleMockChannel } from '../../mocks/data'
 import type { Channel } from '../../types/api'
 import styles from './ChannelList.module.css'
 
 export function ChannelList() {
-  const [channels, setChannels] = useState<Channel[]>(() => [...mockChannels])
+  const [channels, setChannels] = useState<Channel[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
 
-  function onToggle(id: string) {
-    toggleMockChannel(id)
-    setChannels([...mockChannels])
+  const load = useCallback(() => {
+    setLoading(true)
+    api
+      .get<Channel[]>('/api/admin/channels')
+      .then((data) => {
+        setChannels(data)
+        setError(null)
+      })
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setLoading(false))
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  async function onToggle(ch: Channel) {
+    await api.patch(`/api/admin/channels/${ch.id}`, { enabled: !ch.enabled })
+    load()
   }
 
   return (
-    <PageCard
-      title="渠道"
-      description="上游渠道配置。密钥不回显；启停仅作用于本地 mock。"
-      actions={<Button variant="ghost">新建渠道</Button>}
-    >
-      {channels.length === 0 ? (
-        <EmptyState title="尚无渠道">接入控制面后将在此管理 OpenAI / Anthropic 渠道。</EmptyState>
-      ) : (
+    <PageCard title="渠道" description="上游渠道；密钥不回显。启停即时影响数据面路由。">
+      {loading ? <p className={styles.hint}>加载中…</p> : null}
+      {error ? <p className={styles.hint}>{error}</p> : null}
+      {!loading && !error && channels.length === 0 ? (
+        <EmptyState title="尚无渠道">配置 YAML 或后续创建接口写入渠道。</EmptyState>
+      ) : null}
+      {channels.length > 0 ? (
         <table className={styles.table}>
           <thead>
             <tr>
@@ -50,7 +67,7 @@ export function ChannelList() {
                   <Badge tone={ch.enabled ? 'success' : 'neutral'}>{ch.enabled ? '启用' : '停用'}</Badge>
                 </td>
                 <td>
-                  <Button variant="ghost" onClick={() => onToggle(ch.id)}>
+                  <Button variant="ghost" onClick={() => void onToggle(ch)}>
                     {ch.enabled ? '停用' : '启用'}
                   </Button>
                 </td>
@@ -58,7 +75,7 @@ export function ChannelList() {
             ))}
           </tbody>
         </table>
-      )}
+      ) : null}
     </PageCard>
   )
 }

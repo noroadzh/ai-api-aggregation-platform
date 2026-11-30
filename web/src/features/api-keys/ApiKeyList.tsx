@@ -1,47 +1,60 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { api } from '../../api/client'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { Modal } from '../../components/ui/Modal'
 import { PageCard } from '../../components/ui/PageCard'
 import { TextField } from '../../components/ui/TextField'
-import { createMockKey, mockKeys, revokeMockKey } from '../../mocks/data'
 import type { ApiKey } from '../../types/api'
 import styles from './ApiKeyList.module.css'
 
 export function ApiKeyList() {
-  const [keys, setKeys] = useState<ApiKey[]>(() => [...mockKeys])
+  const [keys, setKeys] = useState<ApiKey[]>([])
+  const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('新 Key')
   const [plaintext, setPlaintext] = useState<string | null>(null)
 
-  function refresh() {
-    setKeys([...mockKeys])
-  }
+  const load = useCallback(() => {
+    api
+      .get<ApiKey[]>('/api/tenant/keys')
+      .then((data) => {
+        setKeys(data)
+        setError(null)
+      })
+      .catch((err: Error) => setError(err.message))
+  }, [])
 
-  function onCreate() {
-    const result = createMockKey(name.trim() || '未命名 Key')
-    setPlaintext(result.plaintext)
+  useEffect(() => {
+    load()
+  }, [load])
+
+  async function onCreate() {
+    const res = await api.post<{ key: ApiKey; plaintext: string }>('/api/tenant/keys', {
+      name: name.trim() || '未命名 Key',
+    })
+    setPlaintext(res.plaintext)
     setCreating(false)
     setName('新 Key')
-    refresh()
+    load()
   }
 
-  function onRevoke(id: string) {
-    revokeMockKey(id)
-    refresh()
+  async function onRevoke(id: string) {
+    await api.post(`/api/tenant/keys/${id}/revoke`)
+    load()
   }
 
   return (
     <>
       <PageCard
         title="API Keys"
-        description="列表仅显示前缀与状态。明文仅在创建时展示一次。"
+        description="列表仅显示前缀。明文仅在创建时返回一次。"
         actions={<Button onClick={() => setCreating(true)}>创建 Key</Button>}
       >
-        {keys.length === 0 ? (
-          <EmptyState title="尚无 API Key">创建后用于调用数据面 `/v1/*`。</EmptyState>
-        ) : (
+        {error ? <p className={styles.hint}>{error}</p> : null}
+        {!error && keys.length === 0 ? <EmptyState title="尚无 API Key">创建后用于调用 `/v1/*`。</EmptyState> : null}
+        {keys.length > 0 ? (
           <ul className={styles.list}>
             {keys.map((key) => (
               <li key={key.id} className={styles.item}>
@@ -54,7 +67,7 @@ export function ApiKeyList() {
                     {key.status === 'active' ? '有效' : '已吊销'}
                   </Badge>
                   {key.status === 'active' ? (
-                    <Button variant="ghost" onClick={() => onRevoke(key.id)}>
+                    <Button variant="ghost" onClick={() => void onRevoke(key.id)}>
                       吊销
                     </Button>
                   ) : null}
@@ -62,7 +75,7 @@ export function ApiKeyList() {
               </li>
             ))}
           </ul>
-        )}
+        ) : null}
       </PageCard>
 
       {creating ? (
@@ -74,7 +87,7 @@ export function ApiKeyList() {
               <Button variant="ghost" onClick={() => setCreating(false)}>
                 取消
               </Button>
-              <Button onClick={onCreate}>创建</Button>
+              <Button onClick={() => void onCreate()}>创建</Button>
             </>
           }
         >

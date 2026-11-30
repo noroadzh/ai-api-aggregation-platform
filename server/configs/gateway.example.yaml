@@ -1,5 +1,19 @@
 listen_addr: ":8080"
 
+deployment:
+  mode: private # saas | private (ADR 0001); SaaS hard isolation lands in P5
+
+# Console demo users (control plane). Replace in real deployments.
+console_users:
+  - username: admin
+    password: admin-demo
+    role: operator
+    tenant_id: platform
+  - username: tenant
+    password: tenant-demo
+    role: tenant
+    tenant_id: tenant_default
+
 # Demo keys — replace in real deployments. Loaded into memory and hashed; do not commit production secrets.
 api_keys:
   - id: key_demo

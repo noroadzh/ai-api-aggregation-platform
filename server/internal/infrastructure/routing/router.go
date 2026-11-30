@@ -3,12 +3,14 @@ package routing
 import (
 	"math/rand"
 	"sort"
+	"sync"
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/errs"
 )
 
 type Router struct {
+	mu       sync.RWMutex
 	aliases  map[string][]string
 	channels map[string]entity.Channel
 	rand     *rand.Rand
@@ -29,7 +31,24 @@ func New(aliases []entity.ModelAlias, channels []entity.Channel, r *rand.Rand) *
 	return &Router{aliases: am, channels: cm, rand: r}
 }
 
+func (r *Router) Replace(aliases []entity.ModelAlias, channels []entity.Channel) {
+	am := make(map[string][]string, len(aliases))
+	for _, a := range aliases {
+		am[a.Alias] = append([]string(nil), a.Channels...)
+	}
+	cm := make(map[string]entity.Channel, len(channels))
+	for _, c := range channels {
+		cm[c.ID] = c
+	}
+	r.mu.Lock()
+	r.aliases = am
+	r.channels = cm
+	r.mu.Unlock()
+}
+
 func (r *Router) Candidates(model string) ([]entity.Channel, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	ids, ok := r.aliases[model]
 	if !ok {
 		return nil, errs.ErrInvalidModel

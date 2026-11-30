@@ -25,6 +25,17 @@
   font-size: 0.95rem;
 }
 
+.cred {
+  font-family: var(--font-mono);
+  font-size: 0.8rem !important;
+}
+
+.error {
+  margin: 0 0 var(--space-4);
+  color: var(--color-danger);
+  font-size: 0.9rem;
+}
+
 @media (max-width: 640px) {
   .grid {
     grid-template-columns: 1fr;

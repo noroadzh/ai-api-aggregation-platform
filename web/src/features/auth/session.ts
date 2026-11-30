@@ -1,24 +1,27 @@
 import type { Role, Session } from './types'
 import { ROLE_LABEL } from './types'
 
-const STORAGE_KEY = 'aigw.mock.session'
+const STORAGE_KEY = 'aigw.console.session'
 
 export function readSession(): Session | null {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Session
-    if (parsed.role !== 'operator' && parsed.role !== 'tenant') return null
+    if ((parsed.role !== 'operator' && parsed.role !== 'tenant') || !parsed.token) return null
     return parsed
   } catch {
     return null
   }
 }
 
-export function writeSession(role: Role): Session {
-  const session: Session = { role, displayName: ROLE_LABEL[role] }
-  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session))
-  return session
+export function writeSession(session: Session): Session {
+  const normalized: Session = {
+    ...session,
+    displayName: session.displayName || ROLE_LABEL[session.role],
+  }
+  sessionStorage.setItem(STORAGE_KEY, JSON.stringify(normalized))
+  return normalized
 }
 
 export function clearSession(): void {

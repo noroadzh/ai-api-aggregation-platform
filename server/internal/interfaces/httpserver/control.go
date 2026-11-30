@@ -1,0 +1,165 @@
+package httpserver
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/control"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
+)
+
+func (s *Server) mountControl(ctrl *control.Service) {
+	if ctrl == nil {
+		return
+	}
+	s.Ctrl = ctrl
+	s.Mux.HandleFunc("POST /api/admin/login", s.handleAdminLogin)
+	s.Mux.HandleFunc("POST /api/tenant/login", s.handleTenantLogin)
+	s.Mux.HandleFunc("GET /api/admin/channels", s.withSession(entity.RoleOperator, s.handleListChannels))
+	s.Mux.HandleFunc("PATCH /api/admin/channels/{id}", s.withSession(entity.RoleOperator, s.handlePatchChannel))
+	s.Mux.HandleFunc("GET /api/admin/model-aliases", s.withSession(entity.RoleOperator, s.handleListAliases))
+	s.Mux.HandleFunc("GET /api/tenant/keys", s.withSession(entity.RoleTenant, s.handleListKeys))
+	s.Mux.HandleFunc("POST /api/tenant/keys", s.withSession(entity.RoleTenant, s.handleCreateKey))
+	s.Mux.HandleFunc("POST /api/tenant/keys/{id}/revoke", s.withSession(entity.RoleTenant, s.handleRevokeKey))
+	s.Mux.HandleFunc("GET /api/tenant/usage", s.withSession(entity.RoleTenant, s.handleTenantUsage))
+	s.Mux.HandleFunc("GET /api/admin/usage", s.withSession(entity.RoleOperator, s.handleAdminUsage))
+	s.Mux.HandleFunc("GET /api/tenant/invoices", s.withSession(entity.RoleTenant, s.handleInvoices))
+	s.Mux.HandleFunc("GET /api/admin/deployment", s.withSession(entity.RoleOperator, s.handleDeployment))
+}
+
+const sessionCtxKey ctxKey = 2
+
+func (s *Server) withSession(role entity.ConsoleRole, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tok := bearerToken(r.Header.Get("Authorization"))
+		if tok == "" || s.Ctrl == nil {
+			writeErr(w, http.StatusUnauthorized, "invalid_session", "missing session")
+			return
+		}
+		sess, ok := s.Ctrl.Session(tok)
+		if !ok || sess.Role != role {
+			writeErr(w, http.StatusUnauthorized, "invalid_session", "invalid session")
+			return
+		}
+		ctx := context.WithValue(r.Context(), sessionCtxKey, sess)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func sessionFrom(ctx context.Context) entity.Session {
+	s, _ := ctx.Value(sessionCtxKey).(entity.Session)
+	return s
+}
+
+func bearerToken(h string) string {
+	const p = "Bearer "
+	if !strings.HasPrefix(h, p) {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(h, p))
+}
+
+func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
+	s.handleLogin(w, r, entity.RoleOperator)
+}
+
+func (s *Server) handleTenantLogin(w http.ResponseWriter, r *http.Request) {
+	s.handleLogin(w, r, entity.RoleTenant)
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, role entity.ConsoleRole) {
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid JSON")
+		return
+	}
+	sess, err := s.Ctrl.Login(body.Username, body.Password, role)
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":     sess.Token,
+		"role":      sess.Role,
+		"tenant_id": sess.TenantID,
+		"username":  sess.Username,
+	})
+}
+
+func (s *Server) handleListChannels(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListChannels())
+}
+
+func (s *Server) handlePatchChannel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enabled == nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "enabled required")
+		return
+	}
+	if !s.Ctrl.Store.SetChannelEnabled(id, *body.Enabled) {
+		writeErr(w, http.StatusNotFound, "not_found", "channel not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleListAliases(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListAliases())
+}
+
+func (s *Server) handleListKeys(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListKeys(sess.TenantID))
+}
+
+func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	var body struct {
+		Name string `json:"name"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body.Name == "" {
+		body.Name = "API Key"
+	}
+	view, plain, err := s.Ctrl.Store.CreateKey(sess.TenantID, body.Name)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"key": view, "plaintext": plain})
+}
+
+func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.Ctrl.Store.RevokeKey(id) {
+		writeErr(w, http.StatusNotFound, "not_found", "key not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleTenantUsage(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	writeJSON(w, http.StatusOK, s.Ctrl.Usage(sess.TenantID))
+}
+
+func (s *Server) handleAdminUsage(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.Ctrl.Usage(""))
+}
+
+func (s *Server) handleInvoices(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListInvoices(sess.TenantID))
+}
+
+func (s *Server) handleDeployment(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"mode": s.Ctrl.Store.DeploymentMode()})
+}

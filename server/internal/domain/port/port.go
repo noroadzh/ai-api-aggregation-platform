@@ -27,6 +27,12 @@ type ProviderRegistry interface {
 type UsageMeter interface {
 	Emit(r entity.UsageRecord)
 	Get(requestID string) (entity.UsageRecord, bool)
+	List(tenantID string) []entity.UsageRecord
+}
+
+type KeyRegistrar interface {
+	Register(id, tenantID, plain, prefix string)
+	Revoke(id string)
 }
 
 type ModelCatalog interface {

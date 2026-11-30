@@ -1,10 +1,25 @@
+let sessionToken: string | null = null
+
+export function setSessionToken(token: string | null) {
+  sessionToken = token
+}
+
+export function getSessionToken() {
+  return sessionToken
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...(init?.headers as Record<string, string> | undefined),
+  }
+  if (sessionToken) {
+    headers.Authorization = `Bearer ${sessionToken}`
+  }
+
   const response = await fetch(path, {
-    headers: {
-      Accept: 'application/json',
-      ...(init?.headers ?? {}),
-    },
     ...init,
+    headers,
   })
 
   if (!response.ok) {
@@ -26,12 +41,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   get: <T>(path: string) => request<T>(path),
-  post: <T>(path: string, body: unknown) =>
+  post: <T>(path: string, body?: unknown) =>
     request<T>(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  patch: <T>(path: string, body: unknown) =>
+    request<T>(path, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
-  /** Gateway liveness: returns plain text "ok". */
   healthz: async (): Promise<string> => request<string>('/healthz'),
 }

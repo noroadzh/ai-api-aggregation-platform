@@ -18,10 +18,13 @@
 | 售前 / 需求 / 概设详设 / ADR | 已落地 | 见 [`docs/00-文档清单.md`](./docs/00-文档清单.md) |
 | M1 数据面 Gateway MVP | 已落地并归档 | 主规格 [`openspec/specs/`](./openspec/specs/)；归档 [`openspec/changes/archive/2026-11-30-gateway-mvp-foundation/`](./openspec/changes/archive/2026-11-30-gateway-mvp-foundation/) |
 | 企业分层（Go） | 已落地 | [ADR 0002](./docs/adr/0002-enterprise-go-layers.md) |
-| 控制台 M2 页面（mock） | 已定形 | 双角色导航 + mock 数据；设计见 [`前端控制台-M2页面设计.md`](./docs/02-需求与设计/前端控制台-M2页面设计.md)；管理 API 尚未接线 |
-| M2 控制台 / 持久化 / 完整出账 | 未做 | 控制面、PG/Redis、价目账单等 |
+| 控制台 M2 + 控制面 API | P1 已接线 | 登录/渠道/别名/Keys/用量/账单调 `/api/*`；change：`openspec/changes/control-plane-console-mvp/` |
+| PG/Redis | 选型已拍；Compose+SQL 已备 | [ADR 0004](./docs/adr/0004-postgres-redis.md)；[`deploy/docker-compose.yml`](./deploy/docker-compose.yml)；**运行时尚未强制连库** |
+| 完整出账 / 限流 / 双形态 / 运营 | 未做 | 见 [`.cursor/plan/20261130-full-product-roadmap.md`](./.cursor/plan/20261130-full-product-roadmap.md) |
 
-**数据面已具备：** OpenAI 兼容 Chat（含最小流式）、`/v1/models`、`/healthz`、API Key 鉴权、渠道路由与 failover、OpenAI/Anthropic 适配（单测 stub）、请求级用量内存记录。
+**数据面已具备：** OpenAI 兼容 Chat（含最小流式）、`/v1/models`、`/healthz`、API Key 鉴权、渠道路由与 failover、OpenAI/Anthropic 适配（单测 stub）、请求级用量内存记录、控制面演示登录与 CRUD 读接口。
+
+**控制台演示账号：** `admin` / `admin-demo`（运营），`tenant` / `tenant-demo`（租户）。
 
 ## 仓库结构
 

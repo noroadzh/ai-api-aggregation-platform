@@ -10,9 +10,22 @@ import (
 
 type File struct {
 	ListenAddr   string        `yaml:"listen_addr"`
+	Deployment   Deployment    `yaml:"deployment"`
 	APIKeys      []APIKeyPlain `yaml:"api_keys"`
 	ModelAliases []ModelAlias  `yaml:"model_aliases"`
 	Channels     []Channel     `yaml:"channels"`
+	ConsoleUsers []ConsoleUser `yaml:"console_users"`
+}
+
+type Deployment struct {
+	Mode string `yaml:"mode"` // saas | private
+}
+
+type ConsoleUser struct {
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+	Role     string `yaml:"role"` // operator | tenant
+	TenantID string `yaml:"tenant_id"`
 }
 
 type APIKeyPlain struct {
@@ -48,6 +61,9 @@ func Load(path string) (*File, error) {
 	}
 	if f.ListenAddr == "" {
 		f.ListenAddr = ":8080"
+	}
+	if f.Deployment.Mode == "" {
+		f.Deployment.Mode = "private"
 	}
 	for i := range f.Channels {
 		if f.Channels[i].Weight <= 0 {

@@ -38,7 +38,7 @@ func build(t *testing.T, upstreamURL string, client *http.Client) (*httpserver.S
 	meter := metering.NewMemory()
 	chatSvc := chat.New(router, reg, meter)
 	catalogSvc := catalog.New(cfg.DomainAliases())
-	return httpserver.New(auth, chatSvc, catalogSvc, meter), meter
+	return httpserver.New(auth, chatSvc, catalogSvc, meter, nil, nil), meter
 }
 
 func TestHealthzNoAuth(t *testing.T) {
