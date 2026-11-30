@@ -13,10 +13,12 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/chat"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/balance"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metering"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider"
 	openaiadapter "github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/openai"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/ratelimit"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/interfaces/httpserver"
 )
@@ -84,7 +86,49 @@ func TestChatE2EWithStubUpstream(t *testing.T) {
 	if !ok || rec.Status != "success" || rec.UsageSource != "upstream" {
 		t.Fatalf("%+v", rec)
 	}
+	if rec.SellMicro <= 0 {
+		t.Fatalf("expected priced sell_micro, got %+v", rec)
+	}
 	_ = entity.UsageRecord{}
+}
+
+func TestInsufficientQuota(t *testing.T) {
+	gw, _ := build(t, "http://example.invalid", http.DefaultClient)
+	gw.SetBalance(balance.NewMemory([]conf.Tenant{{ID: "t1", BalanceMicro: 0, Currency: "USD"}}))
+	ts := httptest.NewServer(gw.Handler())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/chat/completions", strings.NewReader(`{"model":"gpt-demo","messages":[{"role":"user","content":"ping"}]}`))
+	req.Header.Set("Authorization", "Bearer sk-test")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusPaymentRequired {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("%d %s", res.StatusCode, b)
+	}
+}
+
+func TestTPMExceeded(t *testing.T) {
+	gw, _ := build(t, "http://example.invalid", http.DefaultClient)
+	rl := ratelimit.NewMemory(1000, 10)
+	gw.RateLimit = rl
+	ts := httptest.NewServer(gw.Handler())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/chat/completions", strings.NewReader(`{"model":"gpt-demo","messages":[{"role":"user","content":"ping"}]}`))
+	req.Header.Set("Authorization", "Bearer sk-test")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusTooManyRequests {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("%d %s", res.StatusCode, b)
+	}
 }
 
 func TestChatUnauthorized(t *testing.T) {

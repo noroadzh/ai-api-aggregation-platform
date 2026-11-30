@@ -5,38 +5,71 @@ import (
 	"time"
 )
 
-// Memory is a simple fixed-window RPM limiter per key (P4 MVP).
+// Memory is a simple fixed-window RPM+TPM limiter per key.
 type Memory struct {
-	mu      sync.Mutex
-	limit   int
-	window  time.Duration
-	buckets map[string]*bucket
+	mu       sync.Mutex
+	rpmLimit int
+	tpmLimit int
+	window   time.Duration
+	buckets  map[string]*bucket
 }
 
 type bucket struct {
-	count int
-	start time.Time
+	reqs   int
+	tokens int
+	start  time.Time
 }
 
-func NewMemory(rpm int) *Memory {
+func NewMemory(rpm, tpm int) *Memory {
 	if rpm <= 0 {
 		rpm = 60
 	}
-	return &Memory{limit: rpm, window: time.Minute, buckets: make(map[string]*bucket)}
+	if tpm <= 0 {
+		tpm = 200_000
+	}
+	return &Memory{rpmLimit: rpm, tpmLimit: tpm, window: time.Minute, buckets: make(map[string]*bucket)}
+}
+
+func (m *Memory) bucketLocked(keyID string, now time.Time) *bucket {
+	b, ok := m.buckets[keyID]
+	if !ok || now.Sub(b.start) >= m.window {
+		b = &bucket{start: now}
+		m.buckets[keyID] = b
+	}
+	return b
 }
 
 func (m *Memory) Allow(keyID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := time.Now()
-	b, ok := m.buckets[keyID]
-	if !ok || now.Sub(b.start) >= m.window {
-		m.buckets[keyID] = &bucket{count: 1, start: now}
-		return true
-	}
-	if b.count >= m.limit {
+	b := m.bucketLocked(keyID, time.Now())
+	if b.reqs >= m.rpmLimit {
 		return false
 	}
-	b.count++
+	b.reqs++
 	return true
+}
+
+func (m *Memory) ReserveTPM(keyID string, tokens int) bool {
+	if tokens < 0 {
+		tokens = 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b := m.bucketLocked(keyID, time.Now())
+	if b.tokens+tokens > m.tpmLimit {
+		return false
+	}
+	b.tokens += tokens
+	return true
+}
+
+func (m *Memory) AddTPM(keyID string, tokens int) {
+	if tokens <= 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b := m.bucketLocked(keyID, time.Now())
+	b.tokens += tokens
 }

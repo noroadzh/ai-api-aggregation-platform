@@ -15,6 +15,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/balance"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metering"
@@ -74,16 +75,23 @@ func main() {
 	}
 
 	if cfg.Redis.Addr != "" {
-		rrl, err := ratelimit.NewRedis(cfg.Redis.Addr, cfg.RateLimit.RPM)
+		rrl, err := ratelimit.NewRedis(cfg.Redis.Addr, cfg.RateLimit.RPM, cfg.RateLimit.TPM)
 		if err != nil {
 			log.Fatalf("redis: %v", err)
 		}
 		rl = rrl
 		ready.PingRedis = rrl.Ping
-		log.Printf("rate limit: redis rpm=%d", cfg.RateLimit.RPM)
+		log.Printf("rate limit: redis rpm=%d tpm=%d", cfg.RateLimit.RPM, cfg.RateLimit.TPM)
 	} else {
-		rl = ratelimit.NewMemory(cfg.RateLimit.RPM)
-		log.Printf("rate limit: memory rpm=%d", cfg.RateLimit.RPM)
+		rl = ratelimit.NewMemory(cfg.RateLimit.RPM, cfg.RateLimit.TPM)
+		log.Printf("rate limit: memory rpm=%d tpm=%d", cfg.RateLimit.RPM, cfg.RateLimit.TPM)
+	}
+
+	bal := balance.NewMemory(cfg.Tenants)
+	if bal.Enabled() {
+		log.Printf("balance: enabled for %d tenants", len(cfg.Tenants))
+	} else {
+		log.Printf("balance: unlimited (no tenants configured)")
 	}
 
 	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient), anthropic.New(http.DefaultClient))
@@ -92,6 +100,7 @@ func main() {
 	catalogSvc := catalog.New(aliasList(aliases))
 	ctrl := control.New(store, meter, prices)
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)
+	srv.SetBalance(bal)
 	srv.SetReadyChecks(ready)
 
 	dist := resolveWebDist(*webDist)

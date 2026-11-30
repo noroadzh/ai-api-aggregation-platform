@@ -19,6 +19,7 @@ type File struct {
 	Channels     []Channel     `yaml:"channels"`
 	ConsoleUsers []ConsoleUser `yaml:"console_users"`
 	PriceBook    PriceBook     `yaml:"price_book"`
+	Tenants      []Tenant      `yaml:"tenants"`
 }
 
 type PriceBook struct {
@@ -48,6 +49,13 @@ type Redis struct {
 
 type RateLimit struct {
 	RPM int `yaml:"rpm"`
+	TPM int `yaml:"tpm"`
+}
+
+type Tenant struct {
+	ID           string `yaml:"id"`
+	BalanceMicro int64  `yaml:"balance_micro"`
+	Currency     string `yaml:"currency"`
 }
 
 type ConsoleUser struct {
@@ -96,6 +104,14 @@ func Load(path string) (*File, error) {
 	}
 	if f.RateLimit.RPM <= 0 {
 		f.RateLimit.RPM = 120
+	}
+	if f.RateLimit.TPM <= 0 {
+		f.RateLimit.TPM = 200_000
+	}
+	for i := range f.Tenants {
+		if f.Tenants[i].Currency == "" {
+			f.Tenants[i].Currency = "USD"
+		}
 	}
 	if f.PriceBook.ID == "" {
 		f.PriceBook.ID = "pb_default"

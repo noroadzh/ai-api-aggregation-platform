@@ -13,6 +13,7 @@ export function OverviewPanel() {
   const [healthError, setHealthError] = useState<string | null>(null)
   const [channelCount, setChannelCount] = useState<string>('—')
   const [usageCount, setUsageCount] = useState<string>('—')
+  const [balanceLabel, setBalanceLabel] = useState<string>('—')
 
   useEffect(() => {
     let cancelled = false
@@ -54,6 +55,17 @@ export function OverviewPanel() {
           if (!cancelled) setUsageCount(String(u.request_count))
         })
         .catch(() => undefined)
+      api
+        .get<{ balance_micro: number | null; currency: string; unlimited: boolean }>('/api/tenant/balance')
+        .then((b) => {
+          if (cancelled) return
+          if (b.unlimited) {
+            setBalanceLabel('不限')
+            return
+          }
+          setBalanceLabel(`${b.currency} ${((b.balance_micro ?? 0) / 1_000_000).toFixed(2)}`)
+        })
+        .catch(() => undefined)
     }
 
     return () => {
@@ -79,8 +91,8 @@ export function OverviewPanel() {
           </div>
         ) : (
           <div className={styles.metric}>
-            <span>会话租户</span>
-            <strong>{session!.tenantId}</strong>
+            <span>余额</span>
+            <strong>{balanceLabel}</strong>
           </div>
         )}
         <div className={styles.metric}>

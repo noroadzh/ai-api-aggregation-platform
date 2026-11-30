@@ -27,6 +27,7 @@ func (s *Server) mountControl(ctrl *control.Service) {
 	s.Mux.HandleFunc("GET /api/admin/usage", s.withSession(entity.RoleOperator, s.handleAdminUsage))
 	s.Mux.HandleFunc("GET /api/tenant/invoices", s.withSession(entity.RoleTenant, s.handleInvoices))
 	s.Mux.HandleFunc("POST /api/tenant/invoices/rebuild", s.withSession(entity.RoleTenant, s.handleRebuildInvoice))
+	s.Mux.HandleFunc("GET /api/tenant/balance", s.withSession(entity.RoleTenant, s.handleTenantBalance))
 	s.Mux.HandleFunc("GET /api/admin/price-books", s.withSession(entity.RoleOperator, s.handlePriceBooks))
 	s.Mux.HandleFunc("GET /api/admin/deployment", s.withSession(entity.RoleOperator, s.handleDeployment))
 }
@@ -170,6 +171,32 @@ func (s *Server) handleRebuildInvoice(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	inv := s.Ctrl.RebuildInvoice(sess.TenantID, body.Period)
 	writeJSON(w, http.StatusOK, inv)
+}
+
+func (s *Server) handleTenantBalance(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	if s.Balance == nil || !s.Balance.Enabled() {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"balance_micro": nil,
+			"currency":      "USD",
+			"unlimited":     true,
+		})
+		return
+	}
+	micro, cur, ok := s.Balance.Get(sess.TenantID)
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"balance_micro": 0,
+			"currency":      "USD",
+			"unlimited":     false,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"balance_micro": micro,
+		"currency":      cur,
+		"unlimited":     false,
+	})
 }
 
 func (s *Server) handlePriceBooks(w http.ResponseWriter, _ *http.Request) {

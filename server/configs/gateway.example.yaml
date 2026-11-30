@@ -10,6 +10,13 @@ deployment:
 #   addr: "127.0.0.1:6379"
 rate_limit:
   rpm: 120
+  tpm: 200000
+
+# Optional prepaid balances (micro). Omit tenants to disable balance checks (unlimited).
+tenants:
+  - id: tenant_default
+    balance_micro: 100000000 # 100.00 USD
+    currency: USD
 
 # Sell price book (micro per 1K tokens). See docs/01 计费货币与汇兑口径.
 price_book:

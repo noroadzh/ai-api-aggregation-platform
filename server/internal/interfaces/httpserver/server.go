@@ -24,6 +24,7 @@ type Server struct {
 	Meter     port.UsageMeter
 	Ctrl      *control.Service
 	RateLimit port.RateLimiter
+	Balance   port.BalanceBook
 	Mux       *http.ServeMux
 	ready     readyState
 }
@@ -49,6 +50,10 @@ type ReadyChecks struct {
 
 func (s *Server) SetReadyChecks(c ReadyChecks) {
 	s.ready = readyState{PingPostgres: c.PingPostgres, PingRedis: c.PingRedis}
+}
+
+func (s *Server) SetBalance(b port.BalanceBook) {
+	s.Balance = b
 }
 
 type readyState struct {
@@ -129,8 +134,19 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.Balance != nil && s.Balance.Enabled() && !s.Balance.HasCredit(p.TenantID) {
+		writeErr(w, http.StatusPaymentRequired, "insufficient_quota", "insufficient quota")
+		return
+	}
+
+	estimate := chat.EstimateTokens(req)
+	if s.RateLimit != nil && !s.RateLimit.ReserveTPM(p.KeyID, estimate) {
+		writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "token rate limit exceeded")
+		return
+	}
+
 	if req.Stream {
-		s.handleChatStream(w, r, reqID, p, req)
+		s.handleChatStream(w, r, reqID, p, req, estimate)
 		return
 	}
 
@@ -139,10 +155,25 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeDomainErr(w, err)
 		return
 	}
+	s.settleQuota(p, reqID, estimate)
 	writeJSON(w, http.StatusOK, res.Response)
 }
 
-func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, reqID string, p entity.Principal, req entity.ChatRequest) {
+func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
+	rec, ok := s.Meter.Get(reqID)
+	if !ok {
+		return
+	}
+	if s.Balance != nil && s.Balance.Enabled() && rec.Status == "success" && rec.SellMicro != 0 {
+		s.Balance.Debit(p.TenantID, rec.SellMicro)
+	}
+	actual := rec.PromptTokens + rec.CompletionTokens
+	if s.RateLimit != nil && actual > estimate {
+		s.RateLimit.AddTPM(p.KeyID, actual-estimate)
+	}
+}
+
+func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, reqID string, p entity.Principal, req entity.ChatRequest, estimate int) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, http.StatusInternalServerError, "internal_error", "streaming unsupported")
@@ -161,6 +192,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, reqID 
 			return
 		}
 		if ev.Done {
+			s.settleQuota(p, reqID, estimate)
 			_, _ = w.Write([]byte("data: [DONE]\n\n"))
 			flusher.Flush()
 			return
@@ -185,6 +217,10 @@ func writeDomainErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusServiceUnavailable, "no_available_channel", "no available channel")
 	case errors.Is(err, errs.ErrInvalidAPIKey):
 		writeErr(w, http.StatusUnauthorized, "invalid_api_key", "Invalid API key")
+	case errors.Is(err, errs.ErrRateLimitExceeded):
+		writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "rate limit exceeded")
+	case errors.Is(err, errs.ErrInsufficientQuota):
+		writeErr(w, http.StatusPaymentRequired, "insufficient_quota", "insufficient quota")
 	default:
 		msg := err.Error()
 		writeErr(w, http.StatusBadGateway, "upstream_error", msg)
