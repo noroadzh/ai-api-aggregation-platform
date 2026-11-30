@@ -9,6 +9,7 @@ import { ChannelsPage } from '../pages/ChannelsPage'
 import { LoginPage } from '../pages/LoginPage'
 import { ModelsPage } from '../pages/ModelsPage'
 import { OverviewPage } from '../pages/OverviewPage'
+import { PricingPage } from '../pages/PricingPage'
 import { ProfilePage } from '../pages/ProfilePage'
 import { ProjectsPage } from '../pages/ProjectsPage'
 import { UsagePage } from '../pages/UsagePage'
@@ -31,6 +32,7 @@ export function App() {
             <Route index element={<OverviewPage />} />
             <Route path="channels" element={<ChannelsPage />} />
             <Route path="models" element={<ModelsPage />} />
+            <Route path="pricing" element={<PricingPage />} />
             <Route path="api-keys" element={<ApiKeysPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="usage" element={<UsagePage />} />

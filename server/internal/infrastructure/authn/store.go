@@ -17,18 +17,22 @@ import (
 )
 
 type Store struct {
-	mu     sync.RWMutex
-	byHash map[string]entity.Principal
-	byID   map[string]string // key id -> hash
-	status map[string]string // key id -> active|disabled|revoked
-	db     *sql.DB
+	mu         sync.RWMutex
+	byHash     map[string]entity.Principal
+	byID       map[string]string    // key id -> current hash
+	status     map[string]string    // key id -> active|disabled|revoked
+	prevHash   map[string]string    // key id -> previous hash (grace)
+	graceUntil map[string]time.Time // key id -> when previous hash expires
+	db         *sql.DB
 }
 
 func NewStore(keys []conf.APIKeyPlain) *Store {
 	s := &Store{
-		byHash: make(map[string]entity.Principal, len(keys)),
-		byID:   make(map[string]string, len(keys)),
-		status: make(map[string]string, len(keys)),
+		byHash:     make(map[string]entity.Principal, len(keys)),
+		byID:       make(map[string]string, len(keys)),
+		status:     make(map[string]string, len(keys)),
+		prevHash:   make(map[string]string),
+		graceUntil: make(map[string]time.Time),
 	}
 	for _, k := range keys {
 		if k.Key == "" {
@@ -140,11 +144,86 @@ func (s *Store) Revoke(id string) {
 		delete(s.byHash, h)
 		delete(s.byID, id)
 	}
+	if ph, ok := s.prevHash[id]; ok {
+		delete(s.byHash, ph)
+		delete(s.prevHash, id)
+		delete(s.graceUntil, id)
+	}
 	s.status[id] = "revoked"
 	if s.db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = s.db.ExecContext(ctx, `UPDATE api_keys SET status='revoked' WHERE id=$1`, id)
+		_, _ = s.db.ExecContext(ctx, `UPDATE api_keys SET status='revoked', previous_key_hash=NULL, grace_until=NULL WHERE id=$1`, id)
+	}
+}
+
+// Rotate replaces the current secret; old hash remains valid until grace ends (S-01).
+func (s *Store) Rotate(p entity.Principal, newPlain string, grace time.Duration) (prefix string, err error) {
+	if p.KeyID == "" || newPlain == "" {
+		return "", fmt.Errorf("invalid_rotate")
+	}
+	if grace <= 0 {
+		grace = 24 * time.Hour
+	}
+	newHash := HashKey(newPlain)
+	prefix = newPlain
+	if len(prefix) > 7 {
+		prefix = prefix[:7]
+	}
+	p.Prefix = prefix
+	until := time.Now().UTC().Add(grace)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st := s.status[p.KeyID]; st != "" && st != "active" {
+		return "", fmt.Errorf("key_not_active")
+	}
+	oldHash, ok := s.byID[p.KeyID]
+	if !ok {
+		return "", fmt.Errorf("not_found")
+	}
+	// Drop any prior grace secret immediately.
+	if ph, ok := s.prevHash[p.KeyID]; ok {
+		delete(s.byHash, ph)
+	}
+	s.prevHash[p.KeyID] = oldHash
+	s.graceUntil[p.KeyID] = until
+	s.byID[p.KeyID] = newHash
+	s.byHash[newHash] = p
+	// Keep old hash pointing at same principal during grace.
+	s.byHash[oldHash] = p
+	s.status[p.KeyID] = "active"
+
+	if s.db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = s.db.ExecContext(ctx, `
+UPDATE api_keys SET key_hash=$2, prefix=$3, previous_key_hash=$4, grace_until=$5 WHERE id=$1`,
+			p.KeyID, newHash, prefix, oldHash, until)
+	}
+	return prefix, nil
+}
+
+// SweepGrace removes expired previous hashes.
+func (s *Store) SweepGrace(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, until := range s.graceUntil {
+		if now.After(until) {
+			if ph := s.prevHash[id]; ph != "" {
+				// Only delete if it is not the current hash.
+				if s.byID[id] != ph {
+					delete(s.byHash, ph)
+				}
+			}
+			delete(s.prevHash, id)
+			delete(s.graceUntil, id)
+			if s.db != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_, _ = s.db.ExecContext(ctx, `UPDATE api_keys SET previous_key_hash=NULL, grace_until=NULL WHERE id=$1`, id)
+				cancel()
+			}
+		}
 	}
 }
 
@@ -288,14 +367,22 @@ func (s *Store) AuthenticateBearer(header string) (entity.Principal, error) {
 	if plain == "" {
 		return entity.Principal{}, errs.ErrInvalidAPIKey
 	}
+	s.SweepGrace(time.Now().UTC())
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	p, ok := s.byHash[HashKey(plain)]
+	h := HashKey(plain)
+	p, ok := s.byHash[h]
 	if !ok {
 		return entity.Principal{}, errs.ErrInvalidAPIKey
 	}
 	if st := s.status[p.KeyID]; st != "" && st != "active" {
 		return entity.Principal{}, errs.ErrInvalidAPIKey
+	}
+	// Previous hash past grace should already be swept; double-check.
+	if ph := s.prevHash[p.KeyID]; ph != "" && ph == h {
+		if until, ok := s.graceUntil[p.KeyID]; ok && time.Now().UTC().After(until) {
+			return entity.Principal{}, errs.ErrInvalidAPIKey
+		}
 	}
 	if !p.ExpiresAt.IsZero() && time.Now().After(p.ExpiresAt) {
 		return entity.Principal{}, errs.ErrInvalidAPIKey

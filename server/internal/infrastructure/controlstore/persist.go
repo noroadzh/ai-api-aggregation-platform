@@ -28,6 +28,9 @@ func (m *Memory) AttachPersistence(db *sql.DB, box *secrets.Box) error {
 	if err := m.loadProjects(ctx); err != nil {
 		return err
 	}
+	if err := m.loadDepartments(ctx); err != nil {
+		return err
+	}
 	if err := m.loadKeyViews(ctx); err != nil {
 		return err
 	}
@@ -100,20 +103,28 @@ func (m *Memory) persistProject(p entity.Project) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, _ = m.db.ExecContext(ctx, `
-INSERT INTO projects (id, tenant_id, name, max_requests, max_tokens)
-VALUES ($1,$2,$3,$4,$5)
+INSERT INTO projects (id, tenant_id, name, max_requests, max_tokens, department_id)
+VALUES ($1,$2,$3,$4,$5,$6)
 ON CONFLICT (id) DO UPDATE SET
-  name=EXCLUDED.name, max_requests=EXCLUDED.max_requests, max_tokens=EXCLUDED.max_tokens`,
-		p.ID, p.TenantID, p.Name, p.MaxRequests, p.MaxTokens,
+  name=EXCLUDED.name, max_requests=EXCLUDED.max_requests, max_tokens=EXCLUDED.max_tokens,
+  department_id=EXCLUDED.department_id`,
+		p.ID, p.TenantID, p.Name, p.MaxRequests, p.MaxTokens, p.DepartmentID,
 	)
 }
 
 func (m *Memory) loadProjects(ctx context.Context) error {
+	withDept := true
 	rows, err := m.db.QueryContext(ctx, `
-SELECT id, tenant_id, name, max_requests, max_tokens, created_at FROM projects ORDER BY created_at DESC`)
+SELECT id, tenant_id, name, max_requests, max_tokens, created_at, COALESCE(department_id,'')
+FROM projects ORDER BY created_at DESC`)
 	if err != nil {
-		// Column/table may be missing before migration 006 — ignore.
-		return nil
+		withDept = false
+		rows, err = m.db.QueryContext(ctx, `
+SELECT id, tenant_id, name, max_requests, max_tokens, created_at FROM projects ORDER BY created_at DESC`)
+		if err != nil {
+			// Column/table may be missing before migration 006 — ignore.
+			return nil
+		}
 	}
 	defer rows.Close()
 	var loaded []entity.Project
@@ -122,7 +133,11 @@ SELECT id, tenant_id, name, max_requests, max_tokens, created_at FROM projects O
 			p       entity.Project
 			created time.Time
 		)
-		if err := rows.Scan(&p.ID, &p.TenantID, &p.Name, &p.MaxRequests, &p.MaxTokens, &created); err != nil {
+		if withDept {
+			if err := rows.Scan(&p.ID, &p.TenantID, &p.Name, &p.MaxRequests, &p.MaxTokens, &created, &p.DepartmentID); err != nil {
+				return err
+			}
+		} else if err := rows.Scan(&p.ID, &p.TenantID, &p.Name, &p.MaxRequests, &p.MaxTokens, &created); err != nil {
 			return err
 		}
 		p.CreatedAt = created.UTC().Format(time.RFC3339)
@@ -135,10 +150,81 @@ SELECT id, tenant_id, name, max_requests, max_tokens, created_at FROM projects O
 		m.mu.Lock()
 		m.projects = loaded
 		m.mu.Unlock()
-				if m.onBudget != nil {
+		if m.onBudget != nil {
 			for _, p := range loaded {
 				if p.MaxRequests > 0 || p.MaxTokens > 0 {
 					m.onBudget("project:"+p.ID, p.MaxRequests, p.MaxTokens, 0)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Memory) persistDepartment(d entity.Department) {
+	if m.db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = m.db.ExecContext(ctx, `
+INSERT INTO departments (id, tenant_id, name, max_requests, max_tokens) VALUES ($1,$2,$3,$4,$5)
+ON CONFLICT (id) DO UPDATE SET
+  name=EXCLUDED.name, max_requests=EXCLUDED.max_requests, max_tokens=EXCLUDED.max_tokens`,
+		d.ID, d.TenantID, d.Name, d.MaxRequests, d.MaxTokens,
+	)
+}
+
+func (m *Memory) deleteDepartment(id string) {
+	if m.db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = m.db.ExecContext(ctx, `DELETE FROM departments WHERE id=$1`, id)
+}
+
+func (m *Memory) loadDepartments(ctx context.Context) error {
+	withQuota := true
+	rows, err := m.db.QueryContext(ctx, `
+SELECT id, tenant_id, name, created_at, COALESCE(max_requests,0), COALESCE(max_tokens,0)
+FROM departments ORDER BY created_at DESC`)
+	if err != nil {
+		withQuota = false
+		rows, err = m.db.QueryContext(ctx, `
+SELECT id, tenant_id, name, created_at FROM departments ORDER BY created_at DESC`)
+		if err != nil {
+			return nil
+		}
+	}
+	defer rows.Close()
+	var loaded []entity.Department
+	for rows.Next() {
+		var (
+			d       entity.Department
+			created time.Time
+		)
+		if withQuota {
+			if err := rows.Scan(&d.ID, &d.TenantID, &d.Name, &created, &d.MaxRequests, &d.MaxTokens); err != nil {
+				return err
+			}
+		} else if err := rows.Scan(&d.ID, &d.TenantID, &d.Name, &created); err != nil {
+			return err
+		}
+		d.CreatedAt = created.UTC().Format(time.RFC3339)
+		loaded = append(loaded, d)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(loaded) > 0 {
+		m.mu.Lock()
+		m.departments = loaded
+		m.mu.Unlock()
+		if m.onBudget != nil {
+			for _, d := range loaded {
+				if d.MaxRequests > 0 || d.MaxTokens > 0 {
+					m.onBudget("department:"+d.ID, d.MaxRequests, d.MaxTokens, 0)
 				}
 			}
 		}
@@ -232,15 +318,21 @@ ON CONFLICT (channel_id) DO UPDATE SET ciphertext=EXCLUDED.ciphertext, kek_versi
 	return err
 }
 
-func (m *Memory) persistChannelMeta(id, name, provider, baseURL string, weight, priority int, enabled bool) error {
+func (m *Memory) persistChannelMeta(ch entity.Channel) error {
 	if m.db == nil {
 		return nil
 	}
+	name := m.names[ch.ID]
+	if name == "" {
+		name = ch.ID
+	}
 	status := "enabled"
-	if !enabled {
+	if !ch.Enabled {
 		status = "disabled"
 	}
-	cfg, _ := json.Marshal(map[string]any{"name": name})
+	cfg, _ := json.Marshal(map[string]any{
+		"name": name, "group": ch.Group, "capabilities": ch.Capabilities,
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, err := m.db.ExecContext(ctx, `
@@ -249,7 +341,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
 ON CONFLICT (id) DO UPDATE SET
   name=EXCLUDED.name, provider=EXCLUDED.provider, base_url=EXCLUDED.base_url,
   weight=EXCLUDED.weight, priority=EXCLUDED.priority, status=EXCLUDED.status, config_json=EXCLUDED.config_json`,
-		id, name, provider, baseURL, weight, priority, status, string(cfg),
+		ch.ID, name, ch.Provider, ch.BaseURL, ch.Weight, ch.Priority, status, string(cfg),
 	)
 	return err
 }
@@ -311,6 +403,15 @@ SELECT id, name, provider, base_url, weight, priority, status, config_json FROM 
 			return err
 		}
 		ch.Enabled = status != "disabled"
+		if len(cfgRaw) > 0 {
+			var cfg struct {
+				Group        string   `json:"group"`
+				Capabilities []string `json:"capabilities"`
+			}
+			_ = json.Unmarshal(cfgRaw, &cfg)
+			ch.Group = cfg.Group
+			ch.Capabilities = cfg.Capabilities
+		}
 		names[ch.ID] = name
 		chs = append(chs, ch)
 	}
@@ -428,11 +529,7 @@ func (m *Memory) seedChannelsAndAliases(ctx context.Context) error {
 		}
 		m.mu.RUnlock()
 		for _, ch := range chs {
-			name := names[ch.ID]
-			if name == "" {
-				name = ch.ID
-			}
-			if err := m.persistChannelMeta(ch.ID, name, ch.Provider, ch.BaseURL, ch.Weight, ch.Priority, ch.Enabled); err != nil {
+			if err := m.persistChannelMeta(ch); err != nil {
 				return err
 			}
 		}
@@ -475,7 +572,7 @@ func (m *Memory) seedChannelSecrets(ctx context.Context, box *secrets.Box) error
 		if err := m.persistChannelSecret(ch.ID, ch.APIKey); err != nil {
 			return err
 		}
-		_ = m.persistChannelMeta(ch.ID, ch.ID, ch.Provider, ch.BaseURL, ch.Weight, ch.Priority, ch.Enabled)
+		_ = m.persistChannelMeta(ch)
 	}
 	return nil
 }

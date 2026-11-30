@@ -79,6 +79,44 @@ paths:
       responses:
         "200":
           description: Image generation result
+  /v1/images/edits:
+    post:
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                model: {type: string}
+                prompt: {type: string}
+                image: {type: string, format: binary}
+      responses:
+        "200":
+          description: Image edit result
+  /v1/audio/speech:
+    post:
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, input]
+              properties:
+                model: {type: string}
+                input: {type: string}
+                voice: {type: string}
+      responses:
+        "200":
+          description: Audio bytes (mpeg/wav)
+          content:
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
 components:
   securitySchemes:
     bearerAuth:

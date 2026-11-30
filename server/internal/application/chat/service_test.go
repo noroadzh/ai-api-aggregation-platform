@@ -54,8 +54,50 @@ func (s streamProv) ChatStream(context.Context, entity.ProviderCredential, *enti
 
 type obs struct{ fails, oks int }
 
-func (o *obs) ChannelFailed(string) { o.fails++ }
-func (o *obs) ChannelOK(string)     { o.oks++ }
+func (o *obs) ChannelFailed(string)    { o.fails++ }
+func (o *obs) ChannelOK(string, int)   { o.oks++ }
+
+type leakStub struct {
+	n    int
+	last entity.AlertEvent
+}
+
+func (l *leakStub) Notify(ev entity.AlertEvent) { l.n++; l.last = ev }
+
+type leakProv struct{}
+
+func (leakProv) Type() string { return "openai" }
+func (leakProv) Chat(_ context.Context, _ entity.ProviderCredential, req *entity.ChatRequest) (*entity.ChatResponse, error) {
+	return &entity.ChatResponse{
+		ID: "x", Object: "chat.completion", Model: req.Model,
+		Choices: []entity.Choice{{Index: 0, Message: entity.Message{Role: "assistant", Content: "here sk-abcdefghijklmnopqrstuvwxyz12"}, FinishReason: "stop"}},
+		Usage:   &entity.Usage{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2},
+	}, nil
+}
+func (leakProv) ChatStream(context.Context, entity.ProviderCredential, *entity.ChatRequest) (<-chan entity.StreamEvent, error) {
+	return nil, errors.New("no stream")
+}
+
+func TestCompleteLeakScan(t *testing.T) {
+	router := routing.New(
+		[]entity.ModelAlias{{Alias: "m", Channels: []string{"c1"}}},
+		[]entity.Channel{{ID: "c1", Provider: "openai", BaseURL: "http://x", APIKey: "k", Weight: 1, Priority: 1, Enabled: true}},
+		nil,
+	)
+	meter := metering.NewMemory()
+	svc := chat.New(router, provider.NewRegistry(leakProv{}), meter, entity.PriceBook{})
+	al := &leakStub{}
+	svc.SetLeakNotifier(al)
+	_, err := svc.Complete(context.Background(), entity.Principal{KeyID: "k1", TenantID: "t1"}, "req-leak", entity.ChatRequest{
+		Model: "m", Messages: []entity.Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if al.n != 1 || al.last.Type != "key_leak_suspected" {
+		t.Fatalf("%+v", al)
+	}
+}
 
 // UT-CHAT-01
 func TestCompleteSuccessEmitsUsage(t *testing.T) {

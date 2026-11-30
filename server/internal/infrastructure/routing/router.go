@@ -3,6 +3,7 @@ package routing
 import (
 	"math/rand"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
@@ -10,12 +11,14 @@ import (
 )
 
 type Router struct {
-	mu       sync.RWMutex
-	aliases  map[string][]string
-	channels map[string]entity.Channel
-	rand     *rand.Rand
-	health   *Health
-	strategy string // weight | cost | stability | hybrid
+	mu              sync.RWMutex
+	aliases         map[string][]string
+	channels        map[string]entity.Channel
+	rand            *rand.Rand
+	health          *Health
+	strategy        string // weight | cost | stability | hybrid
+	aliasStrategies map[string]string
+	tenantStrategies map[string]string
 }
 
 func New(aliases []entity.ModelAlias, channels []entity.Channel, r *rand.Rand) *Router {
@@ -30,18 +33,86 @@ func New(aliases []entity.ModelAlias, channels []entity.Channel, r *rand.Rand) *
 	for _, c := range channels {
 		cm[c.ID] = c
 	}
-	return &Router{aliases: am, channels: cm, rand: r}
+	return &Router{
+		aliases: am, channels: cm, rand: r,
+		aliasStrategies:  make(map[string]string),
+		tenantStrategies: make(map[string]string),
+	}
 }
 
 func (r *Router) SetHealth(h *Health) { r.health = h }
 
-func (r *Router) SetStrategy(s string) {
+func normalizeStrategy(s string) string {
 	switch s {
 	case "cost", "stability", "hybrid", "weight":
-		r.strategy = s
+		return s
 	default:
-		r.strategy = "weight"
+		return "weight"
 	}
+}
+
+func (r *Router) SetStrategy(s string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.strategy = normalizeStrategy(s)
+}
+
+func (r *Router) Strategy() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r == nil || r.strategy == "" {
+		return "weight"
+	}
+	return r.strategy
+}
+
+func (r *Router) SetScopedStrategies(alias, tenant map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.aliasStrategies = normalizeStrategyMap(alias)
+	r.tenantStrategies = normalizeStrategyMap(tenant)
+}
+
+func normalizeStrategyMap(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		out[k] = normalizeStrategy(v)
+	}
+	return out
+}
+
+func (r *Router) ScopedStrategies() (alias, tenant map[string]string) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	alias = make(map[string]string, len(r.aliasStrategies))
+	for k, v := range r.aliasStrategies {
+		alias[k] = v
+	}
+	tenant = make(map[string]string, len(r.tenantStrategies))
+	for k, v := range r.tenantStrategies {
+		tenant[k] = v
+	}
+	return alias, tenant
+}
+
+// StrategyFor resolves alias → tenant → global.
+func (r *Router) StrategyFor(model, tenantID string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if s, ok := r.aliasStrategies[model]; ok && s != "" {
+		return s
+	}
+	if s, ok := r.tenantStrategies[tenantID]; ok && s != "" {
+		return s
+	}
+	if r.strategy == "" {
+		return "weight"
+	}
+	return r.strategy
 }
 
 func (r *Router) Replace(aliases []entity.ModelAlias, channels []entity.Channel) {
@@ -80,7 +151,6 @@ func (r *Router) Candidates(model string) ([]entity.Channel, error) {
 		out = append(out, c)
 	}
 	if len(out) == 0 {
-		// If all candidates are circuit-open, fall back to enabled channels so traffic can recover.
 		if skippedOpen > 0 {
 			for _, id := range ids {
 				c, ok := r.channels[id]
@@ -104,10 +174,15 @@ func (r *Router) Candidates(model string) ([]entity.Channel, error) {
 }
 
 func (r *Router) OrderForAttempt(model string) ([]entity.Channel, error) {
+	return r.OrderForAttemptScoped(model, "")
+}
+
+func (r *Router) OrderForAttemptScoped(model, tenantID string) ([]entity.Channel, error) {
 	cands, err := r.Candidates(model)
 	if err != nil {
 		return nil, err
 	}
+	strategy := r.StrategyFor(model, tenantID)
 	var ordered []entity.Channel
 	i := 0
 	for i < len(cands) {
@@ -116,16 +191,29 @@ func (r *Router) OrderForAttempt(model string) ([]entity.Channel, error) {
 		for j < len(cands) && cands[j].Priority == p {
 			j++
 		}
-		group := append([]entity.Channel(nil), cands[i:j]...)
-		switch r.strategy {
-		case "cost":
-			ordered = append(ordered, r.sortByCost(group)...)
-		case "stability":
-			ordered = append(ordered, r.sortByStability(group)...)
-		case "hybrid":
-			ordered = append(ordered, r.sortByHybrid(group)...)
-		default:
-			ordered = append(ordered, r.weightedShuffle(group)...)
+		band := append([]entity.Channel(nil), cands[i:j]...)
+		sort.SliceStable(band, func(a, b int) bool {
+			return entity.GroupRank(band[a].Group) < entity.GroupRank(band[b].Group)
+		})
+		g := 0
+		for g < len(band) {
+			gr := entity.GroupRank(band[g].Group)
+			h := g
+			for h < len(band) && entity.GroupRank(band[h].Group) == gr {
+				h++
+			}
+			slice := append([]entity.Channel(nil), band[g:h]...)
+			switch strategy {
+			case "cost":
+				ordered = append(ordered, r.sortByCost(slice)...)
+			case "stability":
+				ordered = append(ordered, r.sortByStability(slice)...)
+			case "hybrid":
+				ordered = append(ordered, r.sortByHybrid(slice)...)
+			default:
+				ordered = append(ordered, r.weightedShuffle(slice)...)
+			}
+			g = h
 		}
 		i = j
 	}
@@ -156,13 +244,38 @@ func (r *Router) sortByStability(group []entity.Channel) []entity.Channel {
 		if oi != oj {
 			return !oi && oj
 		}
+		si, sj := float64(-1), float64(-1)
+		if r.health != nil {
+			si, sj = r.health.SuccessRate(out[i].ID), r.health.SuccessRate(out[j].ID)
+		}
+		if si >= 0 && sj >= 0 && si != sj {
+			return si > sj
+		}
+		if si >= 0 && sj < 0 {
+			return true
+		}
+		if sj >= 0 && si < 0 {
+			return false
+		}
+		li, lj := float64(0), float64(0)
+		if r.health != nil {
+			li, lj = r.health.LatencyMs(out[i].ID), r.health.LatencyMs(out[j].ID)
+		}
+		if li > 0 && lj > 0 && li != lj {
+			return li < lj
+		}
+		if li > 0 && lj == 0 {
+			return true
+		}
+		if lj > 0 && li == 0 {
+			return false
+		}
 		return out[i].Priority > out[j].Priority
 	})
 	return out
 }
 
 func (r *Router) sortByHybrid(group []entity.Channel) []entity.Channel {
-	// Prefer stable then cheaper.
 	stable := r.sortByStability(group)
 	return r.sortByCost(stable)
 }
@@ -173,13 +286,21 @@ func (r *Router) weightedShuffle(group []entity.Channel) []entity.Channel {
 	for len(remaining) > 0 {
 		total := 0
 		for _, c := range remaining {
-			total += c.Weight
+			w := c.Weight
+			if w <= 0 {
+				w = 1
+			}
+			total += w
 		}
 		n := r.rand.Intn(total)
 		acc := 0
 		idx := 0
 		for i, c := range remaining {
-			acc += c.Weight
+			w := c.Weight
+			if w <= 0 {
+				w = 1
+			}
+			acc += w
 			if n < acc {
 				idx = i
 				break

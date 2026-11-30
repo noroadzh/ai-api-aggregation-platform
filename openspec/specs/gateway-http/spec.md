@@ -56,3 +56,30 @@
 - **WHEN** 有效 Key 发起 Chat 但候选渠道均为不可用
 - **THEN** 系统返回 HTTP 503 与错误码 `no_available_channel`
 
+
+### Requirement: Optional non-stream response cache
+
+当 `cache.ttl_seconds` > 0 时，系统 SHALL 对非流式 Chat 按租户+模型+messages 指纹缓存成功响应；命中时返回缓存体并设置 `X-Cache: HIT`，未命中设置 `X-Cache: MISS`（在写入缓存后）。流式请求 MUST NOT 使用该缓存。
+
+#### Scenario: Cache hit
+
+- **WHEN** 相同租户与相同 Chat 请求体在 TTL 内再次非流式调用
+- **THEN** 响应头含 `X-Cache: HIT` 且不重复依赖上游完成（允许跳过上游）
+
+### Requirement: Image edits and audio speech endpoints
+
+系统 SHALL 提供 OpenAI 兼容的 `POST /v1/images/edits` 与 `POST /v1/audio/speech`，在配置了可用 OpenAI 类渠道时转发上游；鉴权与错误映射与现有 embeddings/images 一致。
+
+#### Scenario: Speech requires auth
+
+- **WHEN** 未带 API Key 调用 `POST /v1/audio/speech`
+- **THEN** 返回 HTTP 401 `invalid_api_key`
+
+### Requirement: Explainable routing debug headers
+
+当请求带 `X-Debug-Routing: 1` 时，Chat 成功响应 MUST 包含 `X-Routing-Strategy`、`X-Routing-Channel`、`X-Routing-Candidates`（有序候选 channel id）。
+
+#### Scenario: Debug headers on success
+
+- **WHEN** 带调试头的非流式 Chat 成功
+- **THEN** 响应含上述三个头且 Channel 为实际选用渠道

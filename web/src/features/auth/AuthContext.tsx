@@ -24,6 +24,7 @@ function applyAuthResponse(res: {
   tenant_id: string
   username: string
   display_name?: string
+  project_id?: string
 }): Session {
   const role = (res.role === 'admin' || res.role === 'operator' ? 'admin' : 'user') as Role
   const next = writeSession({
@@ -32,6 +33,7 @@ function applyAuthResponse(res: {
     tenantId: res.tenant_id,
     username: res.username,
     displayName: res.display_name || ROLE_LABEL[role],
+    projectId: res.project_id || undefined,
   })
   setSessionToken(next.token)
   return next
@@ -50,6 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           tenant_id: string
           username: string
           display_name?: string
+          project_id?: string
         }>('/api/auth/login', { username, password })
         setSession(applyAuthResponse(res))
       },
@@ -60,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           tenant_id: string
           username: string
           display_name?: string
+          project_id?: string
         }>('/api/auth/register', { username, password, display_name: displayName })
         setSession(applyAuthResponse(res))
       },

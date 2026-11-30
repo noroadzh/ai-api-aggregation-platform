@@ -44,10 +44,11 @@ export function canAccessPath(role: Role, pathname: string): boolean {
     return (
       path === '/channels' ||
       path === '/models' ||
+      path === '/pricing' ||
       path === '/audit' ||
       path === '/users' ||
       path === '/wallet'
     )
   }
-  return path === '/api-keys' || path === '/billing'
+  return path === '/api-keys' || path === '/billing' || path === '/projects'
 }

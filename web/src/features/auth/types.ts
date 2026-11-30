@@ -6,6 +6,7 @@ export type Session = {
   token: string
   tenantId: string
   username: string
+  projectId?: string
 }
 
 export type ConsoleUser = {
@@ -14,6 +15,7 @@ export type ConsoleUser = {
   display_name: string
   role: Role
   tenant_id: string
+  project_id?: string
   balance_micro: number
   currency: string
   status: string

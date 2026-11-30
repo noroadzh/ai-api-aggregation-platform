@@ -22,3 +22,21 @@
 
 - **WHEN** 运营会话调用该接口
 - **THEN** 返回 HTTP 200 与别名列表
+
+### Requirement: Admin routing settings endpoint
+
+系统 SHALL 提供 `GET /api/admin/routing` 与 `PUT /api/admin/routing`（需运营写权限）以管理路由策略。
+
+#### Scenario: Get routing
+
+- **WHEN** 运营会话 GET `/api/admin/routing`
+- **THEN** 响应包含当前 `strategy` 字段
+
+### Requirement: Routing config includes scoped maps
+
+`GET/PUT /api/admin/routing` SHALL 暴露 `strategy` 以及可选 `alias_strategies` / `tenant_strategies` 映射。
+
+#### Scenario: Put alias strategy
+
+- **WHEN** 管理员 PUT `{"strategy":"weight","alias_strategies":{"gpt-demo":"cost"}}`
+- **THEN** GET 返回该 alias 映射

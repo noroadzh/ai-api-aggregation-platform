@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,8 +18,10 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/errs"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/cache"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metrics"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/wallet"
 )
 
@@ -41,6 +44,7 @@ type Server struct {
 		Acquire(keyID string) bool
 		Release(keyID string)
 	}
+	RespCache *cache.ResponseCache
 	Budget interface {
 		Enabled() bool
 		Allow(scopeID string, estimateTokens int) bool
@@ -54,15 +58,18 @@ type Server struct {
 		Observe(tenantID, keyID string, success bool)
 		NoteRPMBurst(tenantID, keyID string, denies int)
 	}
-	EmbedFn func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error)
-	ImageFn func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error)
-	AudioFn func(ctx context.Context, p entity.Principal, r *http.Request) (any, int, error)
-	rpmDeny   map[string]int
-	rpmDenyMu sync.Mutex
-	Mux       *http.ServeMux
-	ready     readyState
-	oidcMu    sync.RWMutex
-	oidcRT    *oidcRuntime
+	EmbedFn     func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error)
+	ImageFn     func(ctx context.Context, p entity.Principal, body json.RawMessage) (any, int, error)
+	ImageEditFn func(ctx context.Context, p entity.Principal, r *http.Request) (any, int, error)
+	AudioFn     func(ctx context.Context, p entity.Principal, r *http.Request) (any, int, error)
+	SpeechFn    func(ctx context.Context, p entity.Principal, body json.RawMessage) (data []byte, contentType string, code int, err error)
+	Router      *routing.Router
+	rpmDeny     map[string]int
+	rpmDenyMu   sync.Mutex
+	Mux         *http.ServeMux
+	ready       readyState
+	oidcMu      sync.RWMutex
+	oidcRT      *oidcRuntime
 }
 
 func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Service, meter port.UsageMeter, ctrl *control.Service, rl port.RateLimiter) *Server {
@@ -74,7 +81,9 @@ func New(auth port.Authenticator, chatSvc *chat.Service, catalogSvc *catalog.Ser
 	s.Mux.HandleFunc("POST /v1/chat/completions", s.withAuth(s.handleChat))
 	s.Mux.HandleFunc("POST /v1/embeddings", s.withAuth(s.handleEmbeddings))
 	s.Mux.HandleFunc("POST /v1/images/generations", s.withAuth(s.handleImages))
+	s.Mux.HandleFunc("POST /v1/images/edits", s.withAuth(s.handleImageEdits))
 	s.Mux.HandleFunc("POST /v1/audio/transcriptions", s.withAuth(s.handleAudioTranscriptions))
+	s.Mux.HandleFunc("POST /v1/audio/speech", s.withAuth(s.handleAudioSpeech))
 	s.mountControl(ctrl)
 	s.mountWallet()
 	s.mountOIDC()
@@ -243,7 +252,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	estimate := chat.EstimateTokens(req)
 	if s.Budget != nil && s.Budget.Enabled() {
-		for _, scope := range budgetScopes(p) {
+		for _, scope := range s.budgetScopes(p) {
 			if !s.Budget.Allow(scope, estimate) {
 				s.alert(entity.AlertEvent{
 					Type: "insufficient_quota", Severity: "warning", Message: "request/token budget exceeded",
@@ -280,6 +289,18 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	cacheKey := ""
+	if s.RespCache != nil {
+		cacheKey = s.RespCache.Key(p.TenantID, req)
+		if cached, ok := s.RespCache.Get(cacheKey); ok {
+			metrics.ObserveChatDuration(time.Since(start).Seconds())
+			metrics.IncChat("ok")
+			w.Header().Set("X-Cache", "HIT")
+			writeJSON(w, http.StatusOK, cached)
+			return
+		}
+	}
+
 	res, err := s.Chat.Complete(r.Context(), p, reqID, req)
 	metrics.ObserveChatDuration(time.Since(start).Seconds())
 	if err != nil {
@@ -294,8 +315,25 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if s.Risk != nil {
 		s.Risk.Observe(p.TenantID, p.KeyID, true)
 	}
+	if s.RespCache != nil && cacheKey != "" {
+		s.RespCache.Put(cacheKey, res.Response)
+		w.Header().Set("X-Cache", "MISS")
+	}
+	s.setRoutingDebugHeaders(w, r, res.Strategy, res.ChannelID, res.CandidateIDs)
 	s.settleQuota(p, reqID, estimate)
 	writeJSON(w, http.StatusOK, res.Response)
+}
+
+func (s *Server) setRoutingDebugHeaders(w http.ResponseWriter, r *http.Request, strategy, channelID string, candidates []string) {
+	if r.Header.Get("X-Debug-Routing") != "1" {
+		return
+	}
+	if strategy == "" {
+		strategy = "weight"
+	}
+	w.Header().Set("X-Routing-Strategy", strategy)
+	w.Header().Set("X-Routing-Channel", channelID)
+	w.Header().Set("X-Routing-Candidates", strings.Join(candidates, ","))
 }
 
 func (s *Server) warnLowBalance(p entity.Principal) {
@@ -345,7 +383,7 @@ func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
 		actual = estimate
 	}
 	if s.Budget != nil && rec.Status == "success" {
-		for _, scope := range budgetScopes(p) {
+		for _, scope := range s.budgetScopes(p) {
 			s.Budget.CommitFull(scope, actual, rec.SellMicro)
 		}
 	}
@@ -366,10 +404,19 @@ func (s *Server) settleQuota(p entity.Principal, reqID string, estimate int) {
 	}
 }
 
-func budgetScopes(p entity.Principal) []string {
-	out := make([]string, 0, 3)
+func (s *Server) budgetScopes(p entity.Principal) []string {
+	out := make([]string, 0, 4)
 	if p.TenantID != "" {
 		out = append(out, p.TenantID)
+	}
+	deptID := p.DepartmentID
+	if deptID == "" && p.ProjectID != "" && s.Ctrl != nil && s.Ctrl.Store != nil {
+		if proj, ok := s.Ctrl.Store.GetProject(p.TenantID, p.ProjectID); ok {
+			deptID = proj.DepartmentID
+		}
+	}
+	if deptID != "" {
+		out = append(out, "department:"+deptID)
 	}
 	if p.ProjectID != "" {
 		out = append(out, "project:"+p.ProjectID)
@@ -394,6 +441,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, reqID 
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
+	s.setRoutingDebugHeaders(w, r, stream.Strategy, stream.ChannelID, stream.CandidateIDs)
 	w.WriteHeader(http.StatusOK)
 	ttftDone := false
 	for ev := range stream.Events {

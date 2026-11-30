@@ -44,7 +44,7 @@ func (r *Rules) ChannelFailed(channelID string) {
 	}
 }
 
-func (r *Rules) ChannelOK(channelID string) {
+func (r *Rules) ChannelOK(channelID string, _ int) {
 	if channelID == "" || r == nil {
 		return
 	}

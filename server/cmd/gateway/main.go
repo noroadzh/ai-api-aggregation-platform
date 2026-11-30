@@ -20,16 +20,18 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/audit"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/authn"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/balance"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/cache"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/contentsafety"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metering"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metrics"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/license"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/postgres"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/pricebook"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/quota"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/risk"
-	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/license"
-	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/anthropic"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/azure"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/provider/bedrock"
@@ -40,6 +42,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/secrets"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/sessions"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/tlscert"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/userstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/wallet"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/interfaces/httpserver"
@@ -60,13 +63,16 @@ func (o channelObs) ChannelFailed(id string) {
 	}
 }
 
-func (o channelObs) ChannelOK(id string) {
+func (o channelObs) ChannelOK(id string, latencyMs int) {
 	metrics.IncChannelOK(id)
 	if o.rules != nil {
-		o.rules.ChannelOK(id)
+		o.rules.ChannelOK(id, latencyMs)
 	}
 	if o.health != nil {
 		o.health.OK(id)
+		if latencyMs > 0 {
+			o.health.ObserveLatency(id, latencyMs)
+		}
 	}
 }
 
@@ -90,6 +96,13 @@ func main() {
 		log.Fatalf("content_safety.enabled requires content_safety.webhook_url")
 	}
 
+	if cfg.Deployment.RequirePersist {
+		if cfg.Postgres.DSN == "" || cfg.Redis.Addr == "" {
+			log.Fatalf("deployment.require_persist=true requires postgres.dsn and redis.addr (production baseline)")
+		}
+	}
+
+	var licenseInfo *license.Info
 	if cfg.Deployment.Mode == "private" && (cfg.License.ExpiresAt != "" || cfg.License.Mode != "") {
 		info := license.Info{
 			Mode: cfg.License.Mode, InstanceID: cfg.License.InstanceID,
@@ -109,6 +122,7 @@ func main() {
 			log.Printf("WARN: license expires soon at %s", info.ExpiresAt.Format(time.RFC3339))
 		}
 		log.Printf("license: mode=%s instance=%s ok", info.Mode, info.InstanceID)
+		licenseInfo = &info
 	}
 
 	auth := authn.NewStore(cfg.APIKeys)
@@ -120,6 +134,11 @@ func main() {
 		aliases, channels := store.Snapshot()
 		router.Replace(aliases, channels)
 	})
+	graceH := cfg.Auth.KeyRotateGraceHours
+	if graceH <= 0 {
+		graceH = 24
+	}
+	store.SetRotateGrace(time.Duration(graceH) * time.Hour)
 	aliases, channels := store.Snapshot()
 	router.Replace(aliases, channels)
 
@@ -218,10 +237,25 @@ func main() {
 		bedrock.New(http.DefaultClient),
 	)
 	prices := cfg.DomainPriceBook()
+	pbStore := pricebook.New(db)
+	if pbStore != nil {
+		if loaded, ok, err := pbStore.Load(context.Background(), prices.ID); err != nil {
+			log.Fatalf("price book load: %v", err)
+		} else if ok {
+			prices = loaded
+			log.Printf("price book: loaded from postgres id=%s items=%d", prices.ID, len(prices.Items))
+		} else {
+			if err := pbStore.Save(context.Background(), prices); err != nil {
+				log.Fatalf("price book seed: %v", err)
+			}
+			log.Printf("price book: seeded postgres from yaml id=%s", prices.ID)
+		}
+	}
 	chatSvc := chat.New(router, reg, meter, prices)
 	chatSvc.SetFX(cfg.DomainFXRates())
 	catalogSvc := catalog.New(aliasList(aliases))
 	ctrl := control.New(store, meter, prices)
+	ctrl.PriceDB = pbStore
 	users := userstore.NewMemory(cfg)
 	if sessRedis != nil {
 		users.SetSessionStore(sessRedis)
@@ -260,10 +294,24 @@ func main() {
 	}
 
 	srv := httpserver.New(auth, chatSvc, catalogSvc, meter, ctrl, rl)
+	srv.Router = router
 	srv.ExposeVerifyToken = cfg.Auth.ExposeVerifyToken
 	srv.BalanceWarnMicro = cfg.Alerts.BalanceWarnMicro
 	srv.FallbackModel = cfg.Routing.FallbackModel
-	srv.Concurrent = ratelimit.NewConcurrency(cfg.RateLimit.Concurrency)
+	if cfg.RateLimit.QueueTimeoutMs > 0 {
+		srv.Concurrent = ratelimit.NewWaitConcurrency(
+			cfg.RateLimit.Concurrency,
+			time.Duration(cfg.RateLimit.QueueTimeoutMs)*time.Millisecond,
+			cfg.RateLimit.QueueSize,
+		)
+		log.Printf("concurrency: queue timeout=%dms size=%d", cfg.RateLimit.QueueTimeoutMs, cfg.RateLimit.QueueSize)
+	} else {
+		srv.Concurrent = ratelimit.NewConcurrency(cfg.RateLimit.Concurrency)
+	}
+	if cfg.Cache.TTLSeconds > 0 {
+		srv.RespCache = cache.New(time.Duration(cfg.Cache.TTLSeconds) * time.Second)
+		log.Printf("response cache: ttl=%ds", cfg.Cache.TTLSeconds)
+	}
 	pickOpenAICred := func() entity.ProviderCredential {
 		_, channels := store.Snapshot()
 		cred := entity.ProviderCredential{BaseURL: "https://api.openai.com", APIKey: ""}
@@ -296,6 +344,17 @@ func main() {
 		}
 		return out, http.StatusOK, nil
 	}
+	srv.ImageEditFn = func(ctx context.Context, p entity.Principal, r *http.Request) (any, int, error) {
+		ct := r.Header.Get("Content-Type")
+		out, err := oa.ImageEdits(ctx, pickOpenAICred(), ct, r.Body)
+		if err != nil {
+			if he, ok := err.(*openaiadapter.HTTPError); ok {
+				return nil, he.StatusCode, err
+			}
+			return nil, http.StatusBadGateway, err
+		}
+		return out, http.StatusOK, nil
+	}
 	srv.AudioFn = func(ctx context.Context, p entity.Principal, r *http.Request) (any, int, error) {
 		ct := r.Header.Get("Content-Type")
 		out, err := oa.Transcribe(ctx, pickOpenAICred(), ct, r.Body)
@@ -306,6 +365,20 @@ func main() {
 			return nil, http.StatusBadGateway, err
 		}
 		return out, http.StatusOK, nil
+	}
+	srv.SpeechFn = func(ctx context.Context, p entity.Principal, body json.RawMessage) ([]byte, string, int, error) {
+		var req openaiadapter.SpeechRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, "", http.StatusBadRequest, err
+		}
+		data, ct, err := oa.Speech(ctx, pickOpenAICred(), req)
+		if err != nil {
+			if he, ok := err.(*openaiadapter.HTTPError); ok {
+				return nil, "", he.StatusCode, err
+			}
+			return nil, "", http.StatusBadGateway, err
+		}
+		return data, ct, http.StatusOK, nil
 	}
 	srv.SetBalance(bal)
 	srv.SetAudit(audit.NewMemory())
@@ -323,6 +396,7 @@ func main() {
 		log.Printf("alerts: webhook disabled")
 	}
 	srv.SetAlerter(alerter)
+	chatSvc.SetLeakNotifier(alerter)
 	bud := quota.NewBudget(cfg.Tenants)
 	srv.Budget = bud
 	store.SetBudgetHook(func(scopeID string, maxReq, maxTok, maxAmt int64) {
@@ -339,6 +413,17 @@ func main() {
 	}
 	rules := alert.NewRules(failThresh, alerter)
 	chatSvc.SetObserver(channelObs{rules: rules, health: health})
+	if licenseInfo != nil {
+		startLicenseWatch(licenseInfo, alerter)
+	}
+	if cfg.TLS.CertFile != "" {
+		warnDays := cfg.TLS.CertWarnDays
+		if warnDays <= 0 {
+			warnDays = 30
+		}
+		tlscert.Watch(cfg.TLS.CertFile, time.Duration(warnDays)*24*time.Hour, 12*time.Hour, alerter)
+		log.Printf("tls cert watch: %s warn=%dd", cfg.TLS.CertFile, warnDays)
+	}
 	srv.SetReadyChecks(ready)
 
 	dist := resolveWebDist(*webDist)
@@ -366,6 +451,35 @@ func main() {
 
 func aliasList(in []entity.ModelAlias) []entity.ModelAlias {
 	return append([]entity.ModelAlias(nil), in...)
+}
+
+func startLicenseWatch(info *license.Info, alerter port.Alerter) {
+	emit := func() {
+		now := time.Now().UTC()
+		if err := info.Valid(now); err != nil {
+			alerter.Notify(entity.AlertEvent{
+				Type: "license_expired", Severity: "critical",
+				Message: err.Error(), Target: info.InstanceID,
+			})
+			return
+		}
+		if info.ExpiringSoon(now, 30*24*time.Hour) {
+			alerter.Notify(entity.AlertEvent{
+				Type: "license_expiring_soon", Severity: "warning",
+				Message:  "license expires within 30 days",
+				Target:   info.InstanceID,
+				Meta:     map[string]any{"expires_at": info.ExpiresAt.Format(time.RFC3339)},
+			})
+		}
+	}
+	emit()
+	go func() {
+		t := time.NewTicker(12 * time.Hour)
+		defer t.Stop()
+		for range t.C {
+			emit()
+		}
+	}()
 }
 
 func resolveWebDist(explicit string) string {

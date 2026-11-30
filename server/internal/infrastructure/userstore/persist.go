@@ -59,8 +59,8 @@ func (m *Memory) persistUnlocked(ctx context.Context, rec *record) error {
 		rec.CreatedAt = created
 	}
 	_, err := m.db.ExecContext(ctx, `
-INSERT INTO users (id, tenant_id, role, username, password_hash, display_name, balance_micro, currency, status, created_at, email, email_verified, verify_token)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz,$11,$12,$13)
+INSERT INTO users (id, tenant_id, role, username, password_hash, display_name, balance_micro, currency, status, created_at, email, email_verified, verify_token, project_id, department_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz,$11,$12,$13,$14,$15)
 ON CONFLICT (id) DO UPDATE SET
   tenant_id = EXCLUDED.tenant_id,
   role = EXCLUDED.role,
@@ -72,10 +72,12 @@ ON CONFLICT (id) DO UPDATE SET
   status = EXCLUDED.status,
   email = EXCLUDED.email,
   email_verified = EXCLUDED.email_verified,
-  verify_token = EXCLUDED.verify_token`,
+  verify_token = EXCLUDED.verify_token,
+  project_id = EXCLUDED.project_id,
+  department_id = EXCLUDED.department_id`,
 		rec.ID, rec.TenantID, string(rec.Role), rec.Username, rec.PasswordHash,
 		name, rec.BalanceMicro, rec.Currency, rec.Status, created,
-		rec.Email, rec.EmailVerified, rec.VerifyToken,
+		rec.Email, rec.EmailVerified, rec.VerifyToken, rec.ProjectID, rec.DepartmentID,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert user: %w", err)
@@ -84,12 +86,21 @@ ON CONFLICT (id) DO UPDATE SET
 }
 
 func (m *Memory) loadUnlocked(ctx context.Context) error {
+	withDept := true
 	rows, err := m.db.QueryContext(ctx, `
 SELECT id, tenant_id, role, username, password_hash, display_name, balance_micro, currency, status, created_at,
-       COALESCE(email,''), COALESCE(email_verified,true), COALESCE(verify_token,'')
+       COALESCE(email,''), COALESCE(email_verified,true), COALESCE(verify_token,''), COALESCE(project_id,''),
+       COALESCE(department_id,'')
 FROM users`)
 	if err != nil {
-		return fmt.Errorf("load users: %w", err)
+		withDept = false
+		rows, err = m.db.QueryContext(ctx, `
+SELECT id, tenant_id, role, username, password_hash, display_name, balance_micro, currency, status, created_at,
+       COALESCE(email,''), COALESCE(email_verified,true), COALESCE(verify_token,''), COALESCE(project_id,'')
+FROM users`)
+		if err != nil {
+			return fmt.Errorf("load users: %w", err)
+		}
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -98,12 +109,22 @@ FROM users`)
 			role    string
 			created time.Time
 		)
-		if err := rows.Scan(
-			&rec.ID, &rec.TenantID, &role, &rec.Username, &rec.PasswordHash,
-			&rec.DisplayName, &rec.BalanceMicro, &rec.Currency, &rec.Status, &created,
-			&rec.Email, &rec.EmailVerified, &rec.VerifyToken,
-		); err != nil {
-			return fmt.Errorf("scan user: %w", err)
+		var scanErr error
+		if withDept {
+			scanErr = rows.Scan(
+				&rec.ID, &rec.TenantID, &role, &rec.Username, &rec.PasswordHash,
+				&rec.DisplayName, &rec.BalanceMicro, &rec.Currency, &rec.Status, &created,
+				&rec.Email, &rec.EmailVerified, &rec.VerifyToken, &rec.ProjectID, &rec.DepartmentID,
+			)
+		} else {
+			scanErr = rows.Scan(
+				&rec.ID, &rec.TenantID, &role, &rec.Username, &rec.PasswordHash,
+				&rec.DisplayName, &rec.BalanceMicro, &rec.Currency, &rec.Status, &created,
+				&rec.Email, &rec.EmailVerified, &rec.VerifyToken, &rec.ProjectID,
+			)
+		}
+		if scanErr != nil {
+			return fmt.Errorf("scan user: %w", scanErr)
 		}
 		rec.Role = entity.UserRole(strings.ToLower(role))
 		switch rec.Role {

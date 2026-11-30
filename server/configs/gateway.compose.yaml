@@ -3,12 +3,14 @@ listen_addr: ":8080"
 
 deployment:
   mode: private
+  require_persist: true # V1 production baseline: PG + Redis mandatory
 
 auth:
   allow_register: true
   register_bonus_micro: 0
   require_email_verify: false
   expose_verify_token: false
+  key_rotate_grace_hours: 24
   oidc:
     allow_dev_bypass: false
 

@@ -29,6 +29,7 @@ const nav: NavItem[] = [
   { key: '/billing', label: '账单', icon: <WalletOutlined />, roles: ['user'] },
   { key: '/channels', label: '渠道', icon: <ClusterOutlined />, roles: ['admin'] },
   { key: '/models', label: '模型', icon: <ApiOutlined />, roles: ['admin'] },
+  { key: '/pricing', label: '价目', icon: <WalletOutlined />, roles: ['admin'] },
   { key: '/users', label: '用户', icon: <TeamOutlined />, roles: ['admin'] },
   { key: '/wallet', label: '钱包', icon: <WalletOutlined />, roles: ['admin'] },
   { key: '/audit', label: '审计', icon: <AuditOutlined />, roles: ['admin'] },

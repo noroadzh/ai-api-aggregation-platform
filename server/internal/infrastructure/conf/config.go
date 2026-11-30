@@ -31,6 +31,13 @@ type File struct {
 	License       License       `yaml:"license"`
 	ContentSafety ContentSafety `yaml:"content_safety"`
 	Routing       Routing       `yaml:"routing"`
+	Cache         CacheConf     `yaml:"cache"`
+	TLS           TLSConf       `yaml:"tls"`
+}
+
+type TLSConf struct {
+	CertFile     string `yaml:"cert_file"`      // PEM path for expiry watch (S-07)
+	CertWarnDays int    `yaml:"cert_warn_days"` // default 30
 }
 
 type Logging struct {
@@ -54,7 +61,15 @@ type Auth struct {
 	RequireEmailVerify bool  `yaml:"require_email_verify"`
 	// ExposeVerifyToken returns verify_token in register JSON (local only). Prefer email delivery in prod.
 	ExposeVerifyToken bool `yaml:"expose_verify_token"`
-	OIDC              OIDC `yaml:"oidc"`
+	// KeyRotateGraceHours: old key remains valid after rotate (default 24).
+	KeyRotateGraceHours int  `yaml:"key_rotate_grace_hours"`
+	OIDC                OIDC `yaml:"oidc"`
+}
+
+type Deployment struct {
+	Mode string `yaml:"mode"` // saas | private
+	// RequirePersist: when true (production), Postgres DSN and Redis addr are mandatory.
+	RequirePersist bool `yaml:"require_persist"`
 }
 
 type OIDC struct {
@@ -75,6 +90,7 @@ type SeedUser struct {
 	DisplayName  string `yaml:"display_name"`
 	Role         string `yaml:"role"` // admin | user (operator|tenant accepted)
 	TenantID     string `yaml:"tenant_id"`
+	ProjectID    string `yaml:"project_id"` // F-04 sub-account
 	BalanceMicro int64  `yaml:"balance_micro"`
 	Currency     string `yaml:"currency"`
 }
@@ -101,12 +117,12 @@ type PriceItem struct {
 	CostCompletionMicroPer1K int64  `yaml:"cost_completion_micro_per_1k"`
 }
 
-type Deployment struct {
-	Mode string `yaml:"mode"` // saas | private
-}
-
 type Postgres struct {
 	DSN string `yaml:"dsn"`
+}
+
+type CacheConf struct {
+	TTLSeconds int `yaml:"ttl_seconds"` // E-02 non-stream response cache; 0=off
 }
 
 type Redis struct {
@@ -114,9 +130,11 @@ type Redis struct {
 }
 
 type RateLimit struct {
-	RPM         int `yaml:"rpm"`
-	TPM         int `yaml:"tpm"`
-	Concurrency int `yaml:"concurrency"` // max in-flight per key (R-06)
+	RPM             int `yaml:"rpm"`
+	TPM             int `yaml:"tpm"`
+	Concurrency     int `yaml:"concurrency"`       // max in-flight per key (R-06)
+	QueueTimeoutMs  int `yaml:"queue_timeout_ms"`  // R-07 wait when concurrency full; 0=reject
+	QueueSize       int `yaml:"queue_size"`        // max waiters per key
 }
 
 type Tenant struct {
@@ -176,10 +194,12 @@ type Channel struct {
 	BaseURL                  string   `yaml:"base_url"`
 	APIKey                   string   `yaml:"api_key"`
 	APIKeys                  []string `yaml:"api_keys"`
+	KeyWeights               []int    `yaml:"key_weights"`
 	Weight                   int      `yaml:"weight"`
 	Priority                 int      `yaml:"priority"`
 	Enabled                  bool     `yaml:"enabled"`
 	Group                    string   `yaml:"group"`
+	Capabilities             []string `yaml:"capabilities"`
 	CostPromptMicroPer1K     int64    `yaml:"cost_prompt_micro_per_1k"`
 	CostCompletionMicroPer1K int64    `yaml:"cost_completion_micro_per_1k"`
 }
@@ -262,15 +282,23 @@ func (f *File) ApplyEnv() {
 	case "0", "false", "no":
 		f.Auth.ExposeVerifyToken = false
 	}
+	switch strings.ToLower(os.Getenv("AIGW_REQUIRE_PERSIST")) {
+	case "1", "true", "yes":
+		f.Deployment.RequirePersist = true
+	case "0", "false", "no":
+		f.Deployment.RequirePersist = false
+	}
 }
 
 func (f *File) DomainChannels() []entity.Channel {
 	out := make([]entity.Channel, 0, len(f.Channels))
 	for _, c := range f.Channels {
 		keys := append([]string(nil), c.APIKeys...)
+		kw := append([]int(nil), c.KeyWeights...)
 		out = append(out, entity.Channel{
-			ID: c.ID, Provider: c.Provider, BaseURL: c.BaseURL, APIKey: c.APIKey, APIKeys: keys,
+			ID: c.ID, Provider: c.Provider, BaseURL: c.BaseURL, APIKey: c.APIKey, APIKeys: keys, KeyWeights: kw,
 			Weight: c.Weight, Priority: c.Priority, Enabled: c.Enabled, Group: c.Group,
+			Capabilities: append([]string(nil), c.Capabilities...),
 			CostPromptMicroPer1K: c.CostPromptMicroPer1K, CostCompletionMicroPer1K: c.CostCompletionMicroPer1K,
 		})
 	}

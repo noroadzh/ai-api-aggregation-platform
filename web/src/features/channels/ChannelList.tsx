@@ -1,5 +1,5 @@
 import { Button, Card, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type { Channel } from '../../types/api'
 
@@ -12,6 +12,8 @@ type FormValues = {
   weight?: number
   priority?: number
   enabled?: boolean
+  group?: string
+  capabilities?: string[]
 }
 
 export function ChannelList() {
@@ -19,6 +21,7 @@ export function ChannelList() {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [capFilter, setCapFilter] = useState<string | undefined>()
   const [form] = Form.useForm<FormValues>()
 
   const load = useCallback(() => {
@@ -34,6 +37,19 @@ export function ChannelList() {
     load()
   }, [load])
 
+  const allCaps = useMemo(() => {
+    const s = new Set<string>()
+    for (const ch of channels) {
+      for (const c of ch.capabilities ?? []) s.add(c)
+    }
+    return [...s].sort()
+  }, [channels])
+
+  const filtered = useMemo(() => {
+    if (!capFilter) return channels
+    return channels.filter((ch) => (ch.capabilities ?? []).includes(capFilter))
+  }, [channels, capFilter])
+
   function resetForm() {
     form.setFieldsValue({
       id: '',
@@ -44,6 +60,8 @@ export function ChannelList() {
       weight: 1,
       priority: 0,
       enabled: true,
+      group: 'official',
+      capabilities: ['chat'],
     })
     setEditing(false)
   }
@@ -59,6 +77,8 @@ export function ChannelList() {
       weight: ch.weight,
       priority: ch.priority,
       enabled: ch.enabled,
+      group: ch.group || 'official',
+      capabilities: ch.capabilities ?? [],
     })
   }
 
@@ -73,6 +93,8 @@ export function ChannelList() {
       weight: Number(values.weight) || 1,
       priority: Number(values.priority) || 0,
       enabled: values.enabled !== false,
+      group: values.group || '',
+      capabilities: values.capabilities ?? [],
     }
     try {
       if (editing) {
@@ -91,14 +113,26 @@ export function ChannelList() {
   }
 
   return (
-    <Card title="渠道">
+    <Card
+      title="渠道"
+      extra={
+        <Select
+          allowClear
+          placeholder="按能力筛选"
+          style={{ width: 160 }}
+          value={capFilter}
+          onChange={setCapFilter}
+          options={allCaps.map((c) => ({ value: c, label: c }))}
+        />
+      }
+    >
       <Typography.Paragraph type="secondary">
-        上游渠道 CRUD；密钥仅写入时提交，列表不回显。启停即时影响路由。
+        上游渠道 CRUD；分组（official/relay/backup）参与同优先级调度；能力标签可筛选。密钥仅写入时提交。
       </Typography.Paragraph>
       <Form
         form={form}
         layout="vertical"
-        initialValues={{ provider: 'openai', weight: 1, priority: 0, enabled: true }}
+        initialValues={{ provider: 'openai', weight: 1, priority: 0, enabled: true, group: 'official', capabilities: ['chat'] }}
         onFinish={(v) => void onFinish(v)}
         style={{ maxWidth: 640, marginBottom: 24 }}
       >
@@ -125,6 +159,22 @@ export function ChannelList() {
         <Form.Item name="api_key" label={editing ? 'API Key（留空保留）' : 'API Key'} rules={[{ required: !editing }]}>
           <Input.Password />
         </Form.Item>
+        <Form.Item name="group" label="分组">
+          <Select
+            options={[
+              { value: 'official', label: 'official' },
+              { value: 'relay', label: 'relay' },
+              { value: 'backup', label: 'backup' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item name="capabilities" label="能力标签">
+          <Select
+            mode="tags"
+            placeholder="chat, embeddings, images…"
+            tokenSeparators={[',']}
+          />
+        </Form.Item>
         <Space size="large" wrap>
           <Form.Item name="weight" label="权重">
             <InputNumber min={0} />
@@ -147,7 +197,7 @@ export function ChannelList() {
       <Table
         rowKey="id"
         loading={loading}
-        dataSource={channels}
+        dataSource={filtered}
         pagination={false}
         locale={{ emptyText: '尚无渠道' }}
         columns={[
@@ -163,6 +213,25 @@ export function ChannelList() {
             ),
           },
           { title: '供应商', dataIndex: 'provider', render: (p: string) => <Tag color="blue">{p}</Tag> },
+          {
+            title: '分组',
+            dataIndex: 'group',
+            render: (g?: string) => (g ? <Tag>{g}</Tag> : '—'),
+          },
+          {
+            title: '能力',
+            dataIndex: 'capabilities',
+            render: (caps?: string[]) =>
+              caps?.length ? (
+                <Space size={[4, 4]} wrap>
+                  {caps.map((c) => (
+                    <Tag key={c}>{c}</Tag>
+                  ))}
+                </Space>
+              ) : (
+                '—'
+              ),
+          },
           { title: 'Base URL', dataIndex: 'base_url', ellipsis: true },
           { title: '权重', dataIndex: 'weight' },
           { title: '优先级', dataIndex: 'priority' },

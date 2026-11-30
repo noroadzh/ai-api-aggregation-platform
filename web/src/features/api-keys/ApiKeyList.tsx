@@ -1,4 +1,4 @@
-import { Button, Card, DatePicker, Form, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Button, Card, DatePicker, Form, Input, InputNumber, Modal, Progress, Select, Space, Table, Tag, Typography, message } from 'antd'
 import type { Dayjs } from 'dayjs'
 import dayjs from 'dayjs'
 import { useCallback, useEffect, useState } from 'react'
@@ -130,6 +130,13 @@ export function ApiKeyList() {
     load()
   }
 
+  async function onRotate(id: string) {
+    const res = await api.post<{ key: ApiKey; plaintext: string }>(`/api/tenant/keys/${id}/rotate`)
+    setPlaintext(res.plaintext)
+    message.success('已轮换；旧密钥在宽限期内仍可用')
+    load()
+  }
+
   const formFields = (
     <>
       <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
@@ -174,7 +181,7 @@ export function ApiKeyList() {
         }
       >
         <Typography.Paragraph type="secondary">
-          每令牌可见用量与额度；可配置模型/IP/过期/启停。明文仅在创建时返回一次。
+          每令牌可见用量与额度；可配置模型/IP/过期/启停/轮换。明文仅在创建或轮换时返回一次；轮换后旧密钥有宽限期。
         </Typography.Paragraph>
         <Table
           rowKey="id"
@@ -199,13 +206,31 @@ export function ApiKeyList() {
               ),
             },
             {
-              title: '用量',
-              render: (_: unknown, row: ApiKey) => (
-                <Typography.Text type="secondary">
-                  {row.used_requests ?? 0} 次 · {row.used_tokens ?? 0} tok · {formatMicro(row.used_amount_micro ?? 0)}
-                  {row.max_tokens > 0 ? ` / ${row.max_tokens} tok` : ''}
-                </Typography.Text>
-              ),
+              title: '用量 / 预算',
+              render: (_: unknown, row: ApiKey) => {
+                const tokPct =
+                  row.max_tokens > 0 ? Math.min(100, Math.round(((row.used_tokens ?? 0) / row.max_tokens) * 100)) : 0
+                const reqPct =
+                  row.max_requests > 0
+                    ? Math.min(100, Math.round(((row.used_requests ?? 0) / row.max_requests) * 100))
+                    : 0
+                const amtPct =
+                  row.max_amount_micro > 0
+                    ? Math.min(100, Math.round(((row.used_amount_micro ?? 0) / row.max_amount_micro) * 100))
+                    : 0
+                return (
+                  <Space direction="vertical" size={4} style={{ minWidth: 160 }}>
+                    <Typography.Text type="secondary">
+                      {row.used_requests ?? 0} 次 · {row.used_tokens ?? 0} tok · {formatMicro(row.used_amount_micro ?? 0)}
+                    </Typography.Text>
+                    {row.max_tokens > 0 ? <Progress percent={tokPct} size="small" format={() => `tok ${tokPct}%`} /> : null}
+                    {row.max_requests > 0 ? <Progress percent={reqPct} size="small" format={() => `req ${reqPct}%`} /> : null}
+                    {row.max_amount_micro > 0 ? (
+                      <Progress percent={amtPct} size="small" format={() => `amt ${amtPct}%`} />
+                    ) : null}
+                  </Space>
+                )
+              },
             },
             {
               title: '最近使用',
@@ -225,6 +250,11 @@ export function ApiKeyList() {
                   {row.status !== 'revoked' ? (
                     <Button type="link" onClick={() => openEdit(row)}>
                       编辑
+                    </Button>
+                  ) : null}
+                  {row.status === 'active' ? (
+                    <Button type="link" onClick={() => void onRotate(row.id)}>
+                      轮换
                     </Button>
                   ) : null}
                   {row.status === 'active' || row.status === 'disabled' ? (

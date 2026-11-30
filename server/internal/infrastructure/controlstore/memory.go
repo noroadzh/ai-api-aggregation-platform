@@ -27,14 +27,16 @@ type Memory struct {
 	names     map[string]string
 	aliases   []entity.ModelAlias
 	aliasMeta map[string]string
-	keys      []entity.APIKeyView
-	projects  []entity.Project
-	invoices  []entity.Invoice
-	keysAuth  *authn.Store
-	onChange  func()
-	onBudget  func(scopeID string, maxReq, maxTok, maxAmt int64)
-	db        *sql.DB
-	box       *secrets.Box
+	keys         []entity.APIKeyView
+	projects     []entity.Project
+	departments  []entity.Department
+	invoices     []entity.Invoice
+	keysAuth     *authn.Store
+	onChange     func()
+	onBudget     func(scopeID string, maxReq, maxTok, maxAmt int64)
+	rotateGrace  time.Duration
+	db           *sql.DB
+	box          *secrets.Box
 }
 
 func NewMemory(cfg *conf.File, keysAuth *authn.Store, onChange func()) *Memory {
@@ -214,6 +216,7 @@ func (m *Memory) ListChannels() []entity.ChannelView {
 		out = append(out, entity.ChannelView{
 			ID: c.ID, Name: name, Provider: c.Provider, BaseURL: c.BaseURL,
 			Weight: c.Weight, Priority: c.Priority, Enabled: c.Enabled,
+			Group: c.Group, Capabilities: append([]string(nil), c.Capabilities...),
 		})
 	}
 	return out
@@ -223,35 +226,33 @@ func (m *Memory) SetChannelEnabled(id string, enabled bool) bool {
 	m.mu.Lock()
 	found := false
 	var ch entity.Channel
-	name := id
 	for i := range m.channels {
 		if m.channels[i].ID == id {
 			m.channels[i].Enabled = enabled
 			ch = m.channels[i]
-			if n, ok := m.names[id]; ok {
-				name = n
-			}
 			found = true
 			break
 		}
 	}
 	m.mu.Unlock()
 	if found {
-		_ = m.persistChannelMeta(ch.ID, name, ch.Provider, ch.BaseURL, ch.Weight, ch.Priority, ch.Enabled)
+		_ = m.persistChannelMeta(ch)
 		m.notify()
 	}
 	return found
 }
 
 type ChannelInput struct {
-	ID       string
-	Name     string
-	Provider string
-	BaseURL  string
-	APIKey   string
-	Weight   int
-	Priority int
-	Enabled  bool
+	ID           string
+	Name         string
+	Provider     string
+	BaseURL      string
+	APIKey       string
+	Weight       int
+	Priority     int
+	Enabled      bool
+	Group        string
+	Capabilities []string
 }
 
 func (m *Memory) UpsertChannel(in ChannelInput) (entity.ChannelView, error) {
@@ -265,8 +266,10 @@ func (m *Memory) UpsertChannel(in ChannelInput) (entity.ChannelView, error) {
 	if name == "" {
 		name = in.ID
 	}
+	caps := append([]string(nil), in.Capabilities...)
 	m.mu.Lock()
 	found := false
+	var saved entity.Channel
 	for i := range m.channels {
 		if m.channels[i].ID == in.ID {
 			ch := &m.channels[i]
@@ -278,27 +281,33 @@ func (m *Memory) UpsertChannel(in ChannelInput) (entity.ChannelView, error) {
 			ch.Weight = in.Weight
 			ch.Priority = in.Priority
 			ch.Enabled = in.Enabled
+			ch.Group = in.Group
+			ch.Capabilities = caps
 			m.names[in.ID] = name
+			saved = *ch
 			found = true
 			break
 		}
 	}
 	if !found {
-		m.channels = append(m.channels, entity.Channel{
+		saved = entity.Channel{
 			ID: in.ID, Provider: in.Provider, BaseURL: in.BaseURL, APIKey: in.APIKey,
 			Weight: in.Weight, Priority: in.Priority, Enabled: in.Enabled,
-		})
+			Group: in.Group, Capabilities: caps,
+		}
+		m.channels = append(m.channels, saved)
 		m.names[in.ID] = name
 	}
 	m.mu.Unlock()
 	if in.APIKey != "" {
 		_ = m.persistChannelSecret(in.ID, in.APIKey)
 	}
-	_ = m.persistChannelMeta(in.ID, name, in.Provider, in.BaseURL, in.Weight, in.Priority, in.Enabled)
+	_ = m.persistChannelMeta(saved)
 	m.notify()
 	return entity.ChannelView{
 		ID: in.ID, Name: name, Provider: in.Provider, BaseURL: in.BaseURL,
 		Weight: in.Weight, Priority: in.Priority, Enabled: in.Enabled,
+		Group: in.Group, Capabilities: caps,
 	}, nil
 }
 
@@ -458,19 +467,23 @@ func principalFromKey(k entity.APIKeyView) entity.Principal {
 	return p
 }
 
-func (m *Memory) ListProjects(tenantID string) []entity.Project {
+func (m *Memory) ListProjects(tenantID, departmentID string) []entity.Project {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]entity.Project, 0)
 	for _, p := range m.projects {
-		if p.TenantID == tenantID {
-			out = append(out, p)
+		if tenantID != "" && p.TenantID != tenantID {
+			continue
 		}
+		if departmentID != "" && p.DepartmentID != departmentID {
+			continue
+		}
+		out = append(out, p)
 	}
 	return out
 }
 
-func (m *Memory) CreateProject(tenantID, name string, maxReq, maxTok int64) (entity.Project, error) {
+func (m *Memory) CreateProject(tenantID, name, departmentID string, maxReq, maxTok int64) (entity.Project, error) {
 	tid := m.normalizeTenantID(tenantID)
 	if tid == "" {
 		return entity.Project{}, fmt.Errorf("tenant_required")
@@ -483,7 +496,7 @@ func (m *Memory) CreateProject(tenantID, name string, maxReq, maxTok int64) (ent
 		return entity.Project{}, err
 	}
 	p := entity.Project{
-		ID: "proj_" + tok[:8], TenantID: tid, Name: name,
+		ID: "proj_" + tok[:8], TenantID: tid, DepartmentID: departmentID, Name: name,
 		MaxRequests: maxReq, MaxTokens: maxTok,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
@@ -495,6 +508,79 @@ func (m *Memory) CreateProject(tenantID, name string, maxReq, maxTok int64) (ent
 		m.onBudget("project:"+p.ID, maxReq, maxTok, 0)
 	}
 	return p, nil
+}
+
+func (m *Memory) ListDepartments(tenantID string) []entity.Department {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]entity.Department, 0)
+	for _, d := range m.departments {
+		if d.TenantID == tenantID {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func (m *Memory) CreateDepartment(tenantID, name string, maxReq, maxTok int64) (entity.Department, error) {
+	tid := m.normalizeTenantID(tenantID)
+	if tid == "" {
+		return entity.Department{}, fmt.Errorf("tenant_required")
+	}
+	if name == "" {
+		name = "Department"
+	}
+	tok, err := randomToken()
+	if err != nil {
+		return entity.Department{}, err
+	}
+	d := entity.Department{
+		ID: "dept_" + tok[:8], TenantID: tid, Name: name,
+		MaxRequests: maxReq, MaxTokens: maxTok,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	m.mu.Lock()
+	m.departments = append([]entity.Department{d}, m.departments...)
+	m.mu.Unlock()
+	m.persistDepartment(d)
+	if m.onBudget != nil && (maxReq > 0 || maxTok > 0) {
+		m.onBudget("department:"+d.ID, maxReq, maxTok, 0)
+	}
+	return d, nil
+}
+
+func (m *Memory) UpdateDepartment(tenantID, id, name string, maxReq, maxTok int64) (entity.Department, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.departments {
+		if m.departments[i].ID == id && m.departments[i].TenantID == tenantID {
+			if name != "" {
+				m.departments[i].Name = name
+			}
+			m.departments[i].MaxRequests = maxReq
+			m.departments[i].MaxTokens = maxTok
+			d := m.departments[i]
+			m.persistDepartment(d)
+			if m.onBudget != nil {
+				m.onBudget("department:"+d.ID, maxReq, maxTok, 0)
+			}
+			return d, true
+		}
+	}
+	return entity.Department{}, false
+}
+
+func (m *Memory) DeleteDepartment(tenantID, id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.departments {
+		if m.departments[i].ID == id && m.departments[i].TenantID == tenantID {
+			m.departments = append(m.departments[:i], m.departments[i+1:]...)
+			m.deleteDepartment(id)
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Memory) UpdateProject(tenantID, id, name string, maxReq, maxTok int64) (entity.Project, bool) {
@@ -512,6 +598,17 @@ func (m *Memory) UpdateProject(tenantID, id, name string, maxReq, maxTok int64) 
 			if m.onBudget != nil {
 				m.onBudget("project:"+p.ID, maxReq, maxTok, 0)
 			}
+			return p, true
+		}
+	}
+	return entity.Project{}, false
+}
+
+func (m *Memory) GetProject(tenantID, projectID string) (entity.Project, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.projects {
+		if p.ID == projectID && (tenantID == "" || p.TenantID == tenantID) {
 			return p, true
 		}
 	}
@@ -637,6 +734,60 @@ func (m *Memory) hasProjectLocked(tenantID, projectID string) bool {
 		}
 	}
 	return false
+}
+
+func (m *Memory) SetRotateGrace(d time.Duration) {
+	if d <= 0 {
+		d = 24 * time.Hour
+	}
+	m.rotateGrace = d
+}
+
+func (m *Memory) RotateKey(tenantID, id string) (entity.APIKeyView, string, error) {
+	m.mu.Lock()
+	var view entity.APIKeyView
+	found := false
+	for i := range m.keys {
+		if m.keys[i].ID == id && m.keys[i].TenantID == tenantID {
+			if m.keys[i].Status != "active" {
+				m.mu.Unlock()
+				return entity.APIKeyView{}, "", fmt.Errorf("key_not_active")
+			}
+			view = m.keys[i]
+			found = true
+			break
+		}
+	}
+	m.mu.Unlock()
+	if !found {
+		return entity.APIKeyView{}, "", fmt.Errorf("not_found")
+	}
+	plain, err := randomToken()
+	if err != nil {
+		return entity.APIKeyView{}, "", err
+	}
+	plain = "sk-" + plain[:24]
+	if m.keysAuth == nil {
+		return entity.APIKeyView{}, "", fmt.Errorf("auth_unavailable")
+	}
+	grace := m.rotateGrace
+	if grace <= 0 {
+		grace = 24 * time.Hour
+	}
+	prefix, err := m.keysAuth.Rotate(principalFromKey(view), plain, grace)
+	if err != nil {
+		return entity.APIKeyView{}, "", err
+	}
+	m.mu.Lock()
+	for i := range m.keys {
+		if m.keys[i].ID == id {
+			m.keys[i].Prefix = prefix
+			view = m.keys[i]
+			break
+		}
+	}
+	m.mu.Unlock()
+	return view, plain, nil
 }
 
 func (m *Memory) RevokeKey(tenantID, id string) bool {

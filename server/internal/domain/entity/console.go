@@ -21,21 +21,25 @@ type ConsoleUser struct {
 }
 
 type Session struct {
-	Token     string
-	Role      ConsoleRole
-	TenantID  string
-	Username  string
-	ExpiresAt time.Time
+	Token        string
+	Role         ConsoleRole
+	TenantID     string
+	Username     string
+	ProjectID    string // F-04: project-scoped sub-account when set
+	DepartmentID string // F-04: department-scoped when set
+	ExpiresAt    time.Time
 }
 
 type ChannelView struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Provider string `json:"provider"`
-	BaseURL  string `json:"base_url"`
-	Weight   int    `json:"weight"`
-	Priority int    `json:"priority"`
-	Enabled  bool   `json:"enabled"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Provider     string   `json:"provider"`
+	BaseURL      string   `json:"base_url"`
+	Weight       int      `json:"weight"`
+	Priority     int      `json:"priority"`
+	Enabled      bool     `json:"enabled"`
+	Group        string   `json:"group,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 type ModelAliasView struct {
@@ -78,14 +82,25 @@ type APIKeyWrite struct {
 	Status         string   `json:"status"` // active | disabled (update only)
 }
 
-// Project is a tenant-scoped cost/quota unit (F-04 / X-03).
-type Project struct {
+// Department groups projects/users within a tenant (F-04).
+type Department struct {
 	ID          string `json:"id"`
 	TenantID    string `json:"tenant_id"`
 	Name        string `json:"name"`
 	MaxRequests int64  `json:"max_requests"`
 	MaxTokens   int64  `json:"max_tokens"`
 	CreatedAt   string `json:"created_at"`
+}
+
+// Project is a tenant-scoped cost/quota unit (F-04 / X-03).
+type Project struct {
+	ID           string `json:"id"`
+	TenantID     string `json:"tenant_id"`
+	DepartmentID string `json:"department_id,omitempty"`
+	Name         string `json:"name"`
+	MaxRequests  int64  `json:"max_requests"`
+	MaxTokens    int64  `json:"max_tokens"`
+	CreatedAt    string `json:"created_at"`
 }
 
 type Invoice struct {
@@ -114,4 +129,5 @@ type UsageRowView struct {
 	CompletionTokens int    `json:"completion_tokens"`
 	Status           string `json:"status"`
 	CreatedAt        string `json:"created_at,omitempty"`
+	LatencyMs        int    `json:"latency_ms,omitempty"`
 }

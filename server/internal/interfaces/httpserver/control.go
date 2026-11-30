@@ -31,16 +31,29 @@ func (s *Server) mountControl(ctrl *control.Service) {
 	s.Mux.HandleFunc("GET /api/tenant/keys", s.withSession(entity.RoleUser, s.handleListKeys))
 	s.Mux.HandleFunc("POST /api/tenant/keys", s.withSession(entity.RoleUser, s.handleCreateKey))
 	s.Mux.HandleFunc("PATCH /api/tenant/keys/{id}", s.withSession(entity.RoleUser, s.handleUpdateKey))
+	s.Mux.HandleFunc("POST /api/tenant/keys/{id}/rotate", s.withSession(entity.RoleUser, s.handleRotateKey))
 	s.Mux.HandleFunc("POST /api/tenant/keys/{id}/revoke", s.withSession(entity.RoleUser, s.handleRevokeKey))
 	s.Mux.HandleFunc("GET /api/tenant/projects", s.withSession(entity.RoleUser, s.handleListProjects))
 	s.Mux.HandleFunc("POST /api/tenant/projects", s.withSession(entity.RoleUser, s.handleCreateProject))
 	s.Mux.HandleFunc("PATCH /api/tenant/projects/{id}", s.withSession(entity.RoleUser, s.handleUpdateProject))
+	s.Mux.HandleFunc("GET /api/tenant/departments", s.withSession(entity.RoleUser, s.handleListDepartments))
+	s.Mux.HandleFunc("POST /api/tenant/departments", s.withSession(entity.RoleUser, s.handleCreateDepartment))
+	s.Mux.HandleFunc("PATCH /api/tenant/departments/{id}", s.withSession(entity.RoleUser, s.handleUpdateDepartment))
+	s.Mux.HandleFunc("DELETE /api/tenant/departments/{id}", s.withSession(entity.RoleUser, s.handleDeleteDepartment))
+	s.Mux.HandleFunc("GET /api/admin/exports/cost-by-department.csv", s.withRoles(staffRead, s.handleCostByDepartmentExport))
+	s.Mux.HandleFunc("GET /api/tenant/exports/cost-by-department.csv", s.withSession(entity.RoleUser, s.handleTenantCostByDepartmentExport))
 	s.Mux.HandleFunc("GET /api/tenant/usage", s.withSession(entity.RoleUser, s.handleTenantUsage))
 	s.Mux.HandleFunc("GET /api/admin/usage", s.withRoles(staffRead, s.handleAdminUsage))
 	s.Mux.HandleFunc("GET /api/tenant/invoices", s.withSession(entity.RoleUser, s.handleInvoices))
+	s.Mux.HandleFunc("GET /api/tenant/invoices/{id}/lines", s.withSession(entity.RoleUser, s.handleInvoiceLines))
 	s.Mux.HandleFunc("POST /api/tenant/invoices/rebuild", s.withSession(entity.RoleUser, s.handleRebuildInvoice))
 	s.Mux.HandleFunc("GET /api/tenant/balance", s.withSession(entity.RoleUser, s.handleTenantBalance))
 	s.Mux.HandleFunc("GET /api/admin/price-books", s.withRoles(staffRead, s.handlePriceBooks))
+	s.Mux.HandleFunc("PUT /api/admin/price-books", s.withRoles(staffWrite, s.handlePutPriceBook))
+	s.Mux.HandleFunc("PUT /api/admin/price-books/items", s.withRoles(staffWrite, s.handleUpsertPriceItem))
+	s.Mux.HandleFunc("DELETE /api/admin/price-books/items/{model}", s.withRoles(staffWrite, s.handleDeletePriceItem))
+	s.Mux.HandleFunc("GET /api/admin/routing", s.withRoles(staffRead, s.handleGetRouting))
+	s.Mux.HandleFunc("PUT /api/admin/routing", s.withRoles(staffWrite, s.handlePutRouting))
 	s.Mux.HandleFunc("GET /api/admin/deployment", s.withRoles(staffRead, s.handleDeployment))
 	s.Mux.HandleFunc("GET /api/admin/audit-logs", s.withRoles(staffRead, s.handleAuditLogs))
 	s.Mux.HandleFunc("GET /api/admin/exports/usage.csv", s.withRoles(staffRead, s.handleAdminUsageExport))
@@ -126,10 +139,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, role entity
 	}
 	s.audit(sess.Username, "login", string(role), "")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"token":     sess.Token,
-		"role":      sess.Role,
-		"tenant_id": sess.TenantID,
-		"username":  sess.Username,
+		"token":         sess.Token,
+		"role":          sess.Role,
+		"tenant_id":     sess.TenantID,
+		"username":      sess.Username,
+		"project_id":    sess.ProjectID,
+		"department_id": sess.DepartmentID,
 	})
 }
 
@@ -147,14 +162,16 @@ func (s *Server) handlePutChannel(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) writeChannel(w http.ResponseWriter, r *http.Request, pathID string) {
 	var body struct {
-		ID       string `json:"id"`
-		Name     string `json:"name"`
-		Provider string `json:"provider"`
-		BaseURL  string `json:"base_url"`
-		APIKey   string `json:"api_key"`
-		Weight   int    `json:"weight"`
-		Priority int    `json:"priority"`
-		Enabled  *bool  `json:"enabled"`
+		ID           string   `json:"id"`
+		Name         string   `json:"name"`
+		Provider     string   `json:"provider"`
+		BaseURL      string   `json:"base_url"`
+		APIKey       string   `json:"api_key"`
+		Weight       int      `json:"weight"`
+		Priority     int      `json:"priority"`
+		Enabled      *bool    `json:"enabled"`
+		Group        string   `json:"group"`
+		Capabilities []string `json:"capabilities"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid JSON")
@@ -171,6 +188,7 @@ func (s *Server) writeChannel(w http.ResponseWriter, r *http.Request, pathID str
 	view, err := s.Ctrl.Store.UpsertChannel(controlstore.ChannelInput{
 		ID: id, Name: body.Name, Provider: body.Provider, BaseURL: body.BaseURL,
 		APIKey: body.APIKey, Weight: body.Weight, Priority: body.Priority, Enabled: enabled,
+		Group: body.Group, Capabilities: body.Capabilities,
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -281,23 +299,28 @@ func (s *Server) refreshCatalog() {
 
 func (s *Server) handleListKeys(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
-	writeJSON(w, http.StatusOK, s.Ctrl.Keys(sess.TenantID))
+	writeJSON(w, http.StatusOK, s.Ctrl.KeysForScope(sess.TenantID, sess.ProjectID, sess.DepartmentID))
 }
 
 func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
-	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListProjects(sess.TenantID))
+	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListProjects(sess.TenantID, sess.DepartmentID))
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
 	var body struct {
-		Name        string `json:"name"`
-		MaxRequests int64  `json:"max_requests"`
-		MaxTokens   int64  `json:"max_tokens"`
+		Name         string `json:"name"`
+		DepartmentID string `json:"department_id"`
+		MaxRequests  int64  `json:"max_requests"`
+		MaxTokens    int64  `json:"max_tokens"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	p, err := s.Ctrl.Store.CreateProject(sess.TenantID, body.Name, body.MaxRequests, body.MaxTokens)
+	dept := body.DepartmentID
+	if dept == "" {
+		dept = sess.DepartmentID
+	}
+	p, err := s.Ctrl.Store.CreateProject(sess.TenantID, body.Name, dept, body.MaxRequests, body.MaxTokens)
 	if err != nil {
 		if err.Error() == "tenant_required" {
 			writeErr(w, http.StatusBadRequest, "tenant_required", "tenant_id required in saas mode")
@@ -308,6 +331,111 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(sess.Username, "project.create", p.ID, p.Name)
 	writeJSON(w, http.StatusCreated, p)
+}
+
+func (s *Server) handleListDepartments(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListDepartments(sess.TenantID))
+}
+
+func (s *Server) handleCreateDepartment(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	var body struct {
+		Name        string `json:"name"`
+		MaxRequests int64  `json:"max_requests"`
+		MaxTokens   int64  `json:"max_tokens"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	d, err := s.Ctrl.Store.CreateDepartment(sess.TenantID, body.Name, body.MaxRequests, body.MaxTokens)
+	if err != nil {
+		if err.Error() == "tenant_required" {
+			writeErr(w, http.StatusBadRequest, "tenant_required", "tenant_id required in saas mode")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	s.audit(sess.Username, "department.create", d.ID, d.Name)
+	writeJSON(w, http.StatusCreated, d)
+}
+
+func (s *Server) handleUpdateDepartment(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	id := r.PathValue("id")
+	var body struct {
+		Name        string `json:"name"`
+		MaxRequests int64  `json:"max_requests"`
+		MaxTokens   int64  `json:"max_tokens"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	d, ok := s.Ctrl.Store.UpdateDepartment(sess.TenantID, id, body.Name, body.MaxRequests, body.MaxTokens)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "not_found", "department not found")
+		return
+	}
+	s.audit(sess.Username, "department.update", d.ID, d.Name)
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) handleDeleteDepartment(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	id := r.PathValue("id")
+	if !s.Ctrl.Store.DeleteDepartment(sess.TenantID, id) {
+		writeErr(w, http.StatusNotFound, "not_found", "department not found")
+		return
+	}
+	s.audit(sess.Username, "department.delete", id, "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) routingView() map[string]any {
+	strategy := "weight"
+	alias, tenant := map[string]string{}, map[string]string{}
+	if s.Router != nil {
+		strategy = s.Router.Strategy()
+		alias, tenant = s.Router.ScopedStrategies()
+	}
+	return map[string]any{
+		"strategy":          strategy,
+		"alias_strategies":  alias,
+		"tenant_strategies": tenant,
+	}
+}
+
+func (s *Server) handleGetRouting(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.routingView())
+}
+
+func (s *Server) handlePutRouting(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Strategy         string            `json:"strategy"`
+		AliasStrategies  map[string]string `json:"alias_strategies"`
+		TenantStrategies map[string]string `json:"tenant_strategies"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid json")
+		return
+	}
+	if s.Router == nil {
+		writeErr(w, http.StatusServiceUnavailable, "routing_unavailable", "router not configured")
+		return
+	}
+	if body.Strategy != "" {
+		s.Router.SetStrategy(body.Strategy)
+	}
+	if body.AliasStrategies != nil || body.TenantStrategies != nil {
+		alias, tenant := s.Router.ScopedStrategies()
+		if body.AliasStrategies != nil {
+			alias = body.AliasStrategies
+		}
+		if body.TenantStrategies != nil {
+			tenant = body.TenantStrategies
+		}
+		s.Router.SetScopedStrategies(alias, tenant)
+	}
+	sess := sessionFrom(r.Context())
+	s.audit(sess.Username, "routing.update", s.Router.Strategy(), "")
+	writeJSON(w, http.StatusOK, s.routingView())
 }
 
 func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +462,9 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if body.Name == "" {
 		body.Name = "API Key"
+	}
+	if sess.ProjectID != "" {
+		body.ProjectID = sess.ProjectID
 	}
 	view, plain, err := s.Ctrl.Store.CreateKey(sess.TenantID, body)
 	if err != nil {
@@ -378,6 +509,25 @@ func (s *Server) handleUpdateKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
+func (s *Server) handleRotateKey(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	id := r.PathValue("id")
+	view, plain, err := s.Ctrl.Store.RotateKey(sess.TenantID, id)
+	if err != nil {
+		switch err.Error() {
+		case "not_found":
+			writeErr(w, http.StatusNotFound, "not_found", "key not found")
+		case "key_not_active":
+			writeErr(w, http.StatusBadRequest, "key_not_active", "only active keys can be rotated")
+		default:
+			writeErr(w, http.StatusInternalServerError, "internal_error", err.Error())
+		}
+		return
+	}
+	s.audit(sess.Username, "key.rotate", view.ID, view.Prefix)
+	writeJSON(w, http.StatusOK, map[string]any{"key": view, "plaintext": plain})
+}
+
 func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
 	id := r.PathValue("id")
@@ -391,11 +541,13 @@ func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTenantUsage(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
-	writeJSON(w, http.StatusOK, s.Ctrl.Usage(sess.TenantID))
+	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	writeJSON(w, http.StatusOK, s.Ctrl.UsageRange(sess.TenantID, from, to, sess.ProjectID))
 }
 
-func (s *Server) handleAdminUsage(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.Ctrl.Usage(""))
+func (s *Server) handleAdminUsage(w http.ResponseWriter, r *http.Request) {
+	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	writeJSON(w, http.StatusOK, s.Ctrl.UsageRange("", from, to, ""))
 }
 
 func (s *Server) handleInvoices(w http.ResponseWriter, r *http.Request) {
@@ -453,6 +605,61 @@ func (s *Server) handleTenantBalance(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePriceBooks(w http.ResponseWriter, _ *http.Request) {
 	pb := s.Ctrl.PriceBook()
 	writeJSON(w, http.StatusOK, []any{pb})
+}
+
+func (s *Server) syncChatPrices() {
+	if s.Chat != nil {
+		s.Chat.Prices = s.Ctrl.PriceBook()
+	}
+}
+
+func (s *Server) handlePutPriceBook(w http.ResponseWriter, r *http.Request) {
+	var body entity.PriceBook
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid JSON")
+		return
+	}
+	s.Ctrl.SetPriceBook(body)
+	s.syncChatPrices()
+	sess := sessionFrom(r.Context())
+	s.audit(sess.Username, "price_book.put", body.ID, body.Version)
+	writeJSON(w, http.StatusOK, s.Ctrl.PriceBook())
+}
+
+func (s *Server) handleUpsertPriceItem(w http.ResponseWriter, r *http.Request) {
+	var body entity.PriceItem
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ModelAlias == "" {
+		writeErr(w, http.StatusBadRequest, "invalid_request", "model_alias required")
+		return
+	}
+	pb := s.Ctrl.UpsertPriceItem(body)
+	s.syncChatPrices()
+	sess := sessionFrom(r.Context())
+	s.audit(sess.Username, "price_item.upsert", body.ModelAlias, "")
+	writeJSON(w, http.StatusOK, pb)
+}
+
+func (s *Server) handleDeletePriceItem(w http.ResponseWriter, r *http.Request) {
+	model := r.PathValue("model")
+	if !s.Ctrl.DeletePriceItem(model) {
+		writeErr(w, http.StatusNotFound, "not_found", "price item not found")
+		return
+	}
+	s.syncChatPrices()
+	sess := sessionFrom(r.Context())
+	s.audit(sess.Username, "price_item.delete", model, "")
+	writeJSON(w, http.StatusOK, s.Ctrl.PriceBook())
+}
+
+func (s *Server) handleInvoiceLines(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	id := r.PathValue("id")
+	lines, ok := s.Ctrl.InvoiceLines(sess.TenantID, id)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "not_found", "invoice not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, lines)
 }
 
 func (s *Server) handleDeployment(w http.ResponseWriter, _ *http.Request) {

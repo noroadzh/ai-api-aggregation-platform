@@ -16,4 +16,5 @@ type UsageRecord struct {
 	Currency         string
 	FxRateID         string // set when sell currency converted via platform FX table
 	CreatedAt        string // RFC3339; used for billing period filter (B-06)
+	LatencyMs        int    // gateway-observed request latency (B-01)
 }

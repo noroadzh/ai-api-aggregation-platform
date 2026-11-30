@@ -2,6 +2,7 @@ listen_addr: ":8080"
 
 deployment:
   mode: private # saas | private — see private.example.yaml / saas.example.yaml
+  # require_persist: true  # production: fail-fast without postgres.dsn + redis.addr
 
 # Optional ops alert webhook (P6). Omit to disable.
 # alerts:
@@ -9,6 +10,11 @@ deployment:
 #   balance_warn_micro: 1000000   # warn when balance < 1.00
 #   circuit_failures: 3
 #   circuit_cooldown_s: 60
+
+# Optional TLS cert expiry watch (S-07). PEM path; alerts cert_expiring_soon / cert_expired.
+# tls:
+#   cert_file: "/etc/ssl/certs/gateway.crt"
+#   cert_warn_days: 30
 
 logging:
   access: true
@@ -26,6 +32,7 @@ logging:
 auth:
   allow_register: true
   register_bonus_micro: 0
+  key_rotate_grace_hours: 24
 
 # Unified console users (admin|user). console_users still accepted as legacy seed.
 users:
@@ -51,6 +58,11 @@ rate_limit:
   rpm: 120
   tpm: 200000
   concurrency: 32
+  # queue_timeout_ms: 500   # R-07: wait when concurrency full (0=reject immediately)
+  # queue_size: 64
+
+# cache:
+#   ttl_seconds: 30  # E-02 non-stream response cache
 
 routing:
   strategy: weight # weight | cost | stability | hybrid

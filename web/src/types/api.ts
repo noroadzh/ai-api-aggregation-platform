@@ -6,6 +6,23 @@ export type Channel = {
   weight: number
   priority: number
   enabled: boolean
+  group?: string
+  capabilities?: string[]
+}
+
+export type PriceItem = {
+  model_alias: string
+  currency: string
+  prompt_micro_per_1k: number
+  completion_micro_per_1k: number
+  cost_prompt_micro_per_1k?: number
+  cost_completion_micro_per_1k?: number
+}
+
+export type PriceBook = {
+  id: string
+  version: string
+  items: PriceItem[]
 }
 
 export type ModelAlias = {
@@ -37,9 +54,19 @@ export type ApiKey = {
 export type Project = {
   id: string
   tenant_id: string
+  department_id?: string
   name: string
   max_requests: number
   max_tokens: number
+  created_at: string
+}
+
+export type Department = {
+  id: string
+  tenant_id: string
+  name: string
+  max_requests?: number
+  max_tokens?: number
   created_at: string
 }
 
@@ -51,6 +78,7 @@ export type UsageRow = {
   completion_tokens: number
   status: string
   created_at?: string
+  latency_ms?: number
 }
 
 export type UsageSummary = {

@@ -2,11 +2,11 @@
 
 | 项 | 内容 |
 |---|---|
-| 版本 | V0.1 |
+| 版本 | V1.0 |
 | 日期 | 2026-11-30 |
 | 受众 | 产品、研发、测试 |
 | 密级 | 内部（可裁剪后对外作需求确认） |
-| 决策 | 双形态同源；绿场 Go(`server/`) + React+TS(`web/`) |
+| 决策 | 双形态同源；绿场 Go(`server/`) + React+TS(`web/`)；正式版生产基线 PG+Redis |
 
 ---
 
@@ -24,7 +24,7 @@
 6. 服务下游客户与内部产品团队  
 7. 持续对标 OneAPI / LiteLLM / OpenRouter / NewAPI 等并迭代  
 
-### 1.2 成功指标（MVP 后 90 天）
+### 1.2 成功指标（V1.0 正式版后 90 天）
 
 | 指标 | 目标 |
 |---|---|
@@ -64,7 +64,7 @@
 | A-01 | 对外提供 OpenAI 兼容 `POST /v1/chat/completions`（含 stream） | P0 |
 | A-02 | 统一错误码映射（鉴权、配额、限流、上游错误） | P0 |
 | A-03 | 模型别名：客户侧模型名 → 多渠道上游模型 | P0 |
-| A-04 | 适配器：OpenAI 官方 API、Anthropic Messages（MVP 首发仅此两家官方协议） | P0 |
+| A-04 | 适配器：OpenAI 官方 API、Anthropic Messages（V1.0 首发官方协议） | P0 |
 | A-05 | 适配器：Azure OpenAI、Google Gemini、AWS Bedrock；以及通用 OpenAI 兼容中转 | P1 |
 | A-06 | Embeddings / Images / Audio 等按路线图扩展 | P2 |
 | A-07 | 请求/响应日志可配置保留与脱敏 | P0 |
@@ -147,22 +147,25 @@
 | N-05 | 可测 | 上游必须可 stub；契约测试覆盖兼容 API |
 | N-06 | 可运维 | 健康检查、结构化日志、`request_id` 贯通 |
 
-## 6. 非目标（本期明确不做）
+## 6. 非目标（V1.0 明确不做）
 
 - 自研大模型训练与推理集群  
 - 替代云厂商账号体系成为上游 Reseller 的法务实体（商务可另签，产品不绑定）  
-- 在 MVP 实现全部多模态与 Agent 协议（MCP 等列为观察项）  
-- Fork 或嵌入 OneAPI/NewAPI/LiteLLM 源码作为产品基线  
+- 全量 Agent/MCP、自研推理集群；多模态保持已支持子集（Chat/Embeddings/Images/Audio transcription），其余按路线图  
+- Fork 或嵌入 OneAPI/NewAPI/LiteLLM 源码作为产品基线（AGPL）  
+- 完整工单系统（X-04 仅文档升级路径）；商务报价金额与许可默认尺子（非工程）  
+- 语义缓存 / 过载排队 / 部门子账号深化等列入 Wave 2（见施工单）
 
 ## 7. 里程碑
 
 | 里程碑 | 交付 |
 |---|---|
 | M0 文档与脚手架 | 本文档包、`server/`/`web/` 工程初始化、首个 OpenSpec |
-| M1 数据面 MVP | Chat 兼容 + OpenAI/Anthropic 适配器 + 路由 failover + Key/限流/计量（USD/CNY micro） |
-| M2 控制台 MVP | 渠道/模型/Key/用量/基础账单 |
-| M3 双形态 | 多租户 SaaS 模式开关 + 私有化 Compose 验收 |
-| M4 运营增强 | 结算对账、告警、成本路由、风控 |
+| M1 数据面 | Chat 兼容 + 多适配器 + 路由 failover + Key/限流/计量（USD/CNY micro） |
+| M2 控制台 | 渠道/模型/Key（含轮换）/用量（日期筛选+耗时）/账单 |
+| M3 双形态 | 多租户 SaaS + 私有化 Compose；生产强制 PG+Redis |
+| M4 / V1.0 | Key 轮换宽限期、泄露扫描告警、许可到期告警、正式版文档口径 |
+| Wave 2 | 子账号、渠道分组、过载排队、价目 CRUD、响应缓存 |
 
 ## 8. 验收要点（产品）
 
@@ -178,6 +181,6 @@
 |---|---|
 | 产品形态 | **已拍：双形态同源** |
 | 技术路线 | **已拍：绿场 Go + React，不 fork** |
-| MVP 首发上游精确清单 | **已拍：OpenAI + Anthropic**（Azure/Gemini/Bedrock/兼容中转 → P1） |
+| V1.0 首发上游精确清单 | **已拍：OpenAI + Anthropic**；Azure/Gemini/Bedrock/兼容中转已接入（能力边界见接入文档） |
 | 计价货币与精度 | **已拍：USD + CNY**；内部 **micro（\(10^{-6}\)）** 整数，对客 **分（\(10^{-2}\)）**；汇兑见 [`计费货币与汇兑口径.md`](../01-售前与商务/计费货币与汇兑口径.md) |
 | 许可模型（私有化软件怎么卖） | **口径已澄清**（非模型 License）：实例 / 节点 / 年调用量档三选一锁定；详见 [`私有化许可模型说明.md`](../01-售前与商务/私有化许可模型说明.md)。**待商务**：报价单里选定默认尺子与档位数字 |

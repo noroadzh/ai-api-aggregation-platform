@@ -17,6 +17,8 @@ type User struct {
 	EmailVerified bool     `json:"email_verified"`
 	Role          UserRole `json:"role"`
 	TenantID      string   `json:"tenant_id"`
+	ProjectID     string   `json:"project_id,omitempty"` // F-04 sub-account bound to project
+	DepartmentID  string   `json:"department_id,omitempty"`
 	BalanceMicro  int64    `json:"balance_micro"`
 	Currency      string   `json:"currency"`
 	Status        string   `json:"status"` // active | disabled | pending

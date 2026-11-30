@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -10,11 +11,16 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/userstore"
 )
 
+type PricePersister interface {
+	Save(ctx context.Context, pb entity.PriceBook) error
+}
+
 type Service struct {
 	Store  *controlstore.Memory
 	Users  *userstore.Memory
 	Meter  port.UsageMeter
 	Prices entity.PriceBook
+	PriceDB PricePersister
 }
 
 func New(store *controlstore.Memory, meter port.UsageMeter, prices entity.PriceBook) *Service {
@@ -109,6 +115,124 @@ func (s *Service) PriceBook() entity.PriceBook {
 	return s.Prices
 }
 
+func (s *Service) SetPriceBook(pb entity.PriceBook) {
+	if pb.ID == "" {
+		pb.ID = "pb_default"
+	}
+	if pb.Version == "" {
+		pb.Version = "v1"
+	}
+	s.Prices = pb
+	s.persistPrices()
+}
+
+func (s *Service) UpsertPriceItem(item entity.PriceItem) entity.PriceBook {
+	if item.Currency == "" {
+		item.Currency = "USD"
+	}
+	found := false
+	for i := range s.Prices.Items {
+		if s.Prices.Items[i].ModelAlias == item.ModelAlias {
+			s.Prices.Items[i] = item
+			found = true
+			break
+		}
+	}
+	if !found {
+		s.Prices.Items = append(s.Prices.Items, item)
+	}
+	s.persistPrices()
+	return s.Prices
+}
+
+func (s *Service) DeletePriceItem(modelAlias string) bool {
+	for i := range s.Prices.Items {
+		if s.Prices.Items[i].ModelAlias == modelAlias {
+			s.Prices.Items = append(s.Prices.Items[:i], s.Prices.Items[i+1:]...)
+			s.persistPrices()
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) persistPrices() {
+	if s == nil || s.PriceDB == nil {
+		return
+	}
+	_ = s.PriceDB.Save(context.Background(), s.Prices)
+}
+
+// InvoiceLines returns usage rows for an invoice period (YYYY-MM).
+func (s *Service) InvoiceLines(tenantID, invoiceID string) ([]entity.UsageRowView, bool) {
+	inv, ok := s.findInvoice(tenantID, invoiceID)
+	if !ok {
+		return nil, false
+	}
+	period := inv.Period
+	rows := s.Meter.List(tenantID)
+	out := make([]entity.UsageRowView, 0)
+	for _, r := range rows {
+		if r.TenantID != "" && tenantID != "" && r.TenantID != tenantID {
+			continue
+		}
+		day := r.CreatedAt
+		if len(day) >= 7 {
+			day = day[:7]
+		}
+		if period != "" && day != period {
+			continue
+		}
+		out = append(out, entity.UsageRowView{
+			RequestID: r.RequestID, ModelAlias: r.ModelAlias, ChannelID: r.ChannelID,
+			PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens, Status: r.Status,
+			CreatedAt: r.CreatedAt, LatencyMs: r.LatencyMs,
+		})
+	}
+	return out, true
+}
+
+func (s *Service) findInvoice(tenantID, id string) (entity.Invoice, bool) {
+	for _, inv := range s.Store.ListInvoices(tenantID) {
+		if inv.ID == id {
+			return inv, true
+		}
+	}
+	return entity.Invoice{}, false
+}
+
+// KeysForProject filters keys when projectID is non-empty (F-04).
+func (s *Service) KeysForProject(tenantID, projectID string) []entity.APIKeyView {
+	return s.KeysForScope(tenantID, projectID, "")
+}
+
+// KeysForScope filters by project and/or department (F-04).
+func (s *Service) KeysForScope(tenantID, projectID, departmentID string) []entity.APIKeyView {
+	keys := s.Keys(tenantID)
+	if projectID == "" && departmentID == "" {
+		return keys
+	}
+	allowedProjects := map[string]bool{}
+	if departmentID != "" && projectID == "" {
+		for _, p := range s.Store.ListProjects(tenantID, departmentID) {
+			allowedProjects[p.ID] = true
+		}
+	}
+	out := make([]entity.APIKeyView, 0, len(keys))
+	for _, k := range keys {
+		if projectID != "" {
+			if k.ProjectID == projectID {
+				out = append(out, k)
+			}
+			continue
+		}
+		if allowedProjects[k.ProjectID] {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 func (s *Service) Keys(tenantID string) []entity.APIKeyView {
 	keys := s.Store.ListKeys(tenantID)
 	if s.Meter == nil {
@@ -152,10 +276,28 @@ func (s *Service) Keys(tenantID string) []entity.APIKeyView {
 }
 
 func (s *Service) Usage(tenantID string) entity.UsageSummaryView {
+	return s.UsageRange(tenantID, "", "", "")
+}
+
+// UsageRange filters by CreatedAt date (YYYY-MM-DD inclusive) and optional project (via key ids).
+func (s *Service) UsageRange(tenantID, from, to, projectID string) entity.UsageSummaryView {
+	var allow map[string]bool
+	if projectID != "" {
+		allow = map[string]bool{}
+		for _, k := range s.KeysForProject(tenantID, projectID) {
+			allow[k.ID] = true
+		}
+	}
 	rows := s.Meter.List(tenantID)
 	sum := entity.UsageSummaryView{Currency: "USD", AmountMicro: 0}
 	outRows := make([]entity.UsageRowView, 0, len(rows))
 	for _, r := range rows {
+		if !inDateRange(r.CreatedAt, from, to) {
+			continue
+		}
+		if allow != nil && !allow[r.KeyID] {
+			continue
+		}
 		sum.RequestCount++
 		sum.PromptTokens += r.PromptTokens
 		sum.CompletionTokens += r.CompletionTokens
@@ -166,10 +308,28 @@ func (s *Service) Usage(tenantID string) entity.UsageSummaryView {
 		outRows = append(outRows, entity.UsageRowView{
 			RequestID: r.RequestID, ModelAlias: r.ModelAlias, ChannelID: r.ChannelID,
 			PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens, Status: r.Status,
+			CreatedAt: r.CreatedAt, LatencyMs: r.LatencyMs,
 		})
 	}
 	sum.Rows = outRows
 	return sum
+}
+
+func inDateRange(createdAt, from, to string) bool {
+	if createdAt == "" {
+		return from == "" && to == ""
+	}
+	day := createdAt
+	if len(day) >= 10 {
+		day = day[:10]
+	}
+	if from != "" && day < from {
+		return false
+	}
+	if to != "" && day > to {
+		return false
+	}
+	return true
 }
 
 func (s *Service) RebuildInvoice(tenantID, period string) entity.Invoice {

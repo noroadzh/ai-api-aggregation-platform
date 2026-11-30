@@ -1,4 +1,4 @@
-import { Card, Col, Row, Statistic, Tag, Typography } from 'antd'
+import { Card, Col, Row, Select, Statistic, Tag, Typography, message } from 'antd'
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { Channel, UsageSummary } from '../../types/api'
@@ -13,6 +13,7 @@ export function OverviewPanel() {
   const [usageCount, setUsageCount] = useState<string>('—')
   const [balanceLabel, setBalanceLabel] = useState<string>('—')
   const [deployMode, setDeployMode] = useState<string>('—')
+  const [strategy, setStrategy] = useState<string>('weight')
 
   useEffect(() => {
     let cancelled = false
@@ -53,6 +54,12 @@ export function OverviewPanel() {
           if (!cancelled) {
             setDeployMode(d.isolation_strict ? `${d.mode} · 硬隔离` : d.mode)
           }
+        })
+        .catch(() => undefined)
+      api
+        .get<{ strategy: string }>('/api/admin/routing')
+        .then((r) => {
+          if (!cancelled && r.strategy) setStrategy(r.strategy)
         })
         .catch(() => undefined)
     } else {
@@ -106,6 +113,30 @@ export function OverviewPanel() {
             <Col xs={24} sm={12} md={8}>
               <Card size="small">
                 <Statistic title="启用渠道" value={channelCount} />
+              </Card>
+            </Col>
+            <Col xs={24} sm={12} md={8}>
+              <Card size="small">
+                <Typography.Text type="secondary">路由策略</Typography.Text>
+                <Select
+                  style={{ width: '100%', marginTop: 8 }}
+                  value={strategy}
+                  options={[
+                    { value: 'weight', label: 'weight' },
+                    { value: 'cost', label: 'cost' },
+                    { value: 'stability', label: 'stability' },
+                    { value: 'hybrid', label: 'hybrid' },
+                  ]}
+                  onChange={(v) => {
+                    api
+                      .put<{ strategy: string }>('/api/admin/routing', { strategy: v })
+                      .then((r) => {
+                        setStrategy(r.strategy)
+                        message.success('路由策略已更新')
+                      })
+                      .catch((err: Error) => message.error(err.message))
+                  }}
+                />
               </Card>
             </Col>
           </>

@@ -40,3 +40,57 @@
 - **WHEN** 发起 Chat
 - **THEN** 最终对客户端返回成功响应，且用量/路由记录反映实际成功渠道
 
+
+### Requirement: Prefer official group within priority
+
+在相同 `priority` 的候选渠道集合内，系统 SHALL 先按渠道分组排序：`official` 先于 `relay`，再先于 `backup`，再先于未分组；同一分组内再应用配置的路由策略（weight/cost/stability/hybrid）。
+
+#### Scenario: Official before relay
+
+- **WHEN** 模型绑定两个同 priority 渠道，分别为 `group=relay` 与 `group=official`
+- **THEN** `OrderForAttempt` 结果中 official 渠道排在 relay 之前
+
+### Requirement: Configurable routing strategy via admin API
+
+运营会话 SHALL 可通过 `GET/PUT /api/admin/routing` 读取与更新路由 `strategy`（`weight`|`cost`|`stability`|`hybrid`）；更新后后续 Chat 路由 MUST 使用新策略。
+
+#### Scenario: Put strategy hybrid
+
+- **WHEN** 管理员 PUT `{"strategy":"hybrid"}`
+- **THEN** GET 返回 `strategy=hybrid`，且路由组件采用 hybrid 排序
+
+### Requirement: Latency influences stability scoring
+
+系统 SHALL 记录渠道成功请求的延迟观测，并在 `stability`/`hybrid` 策略中偏好更低延迟的健康渠道（在相同优先级与分组约束内）。
+
+#### Scenario: Faster channel preferred under stability
+
+- **WHEN** 两渠道同 priority/group，A 的观测延迟显著低于 B，策略为 stability
+- **THEN** OrderForAttempt 中 A 排在 B 之前（在权重随机关闭或确定性排序路径下可验证）
+
+### Requirement: Scoped routing strategy
+
+系统 SHALL 支持模型别名与租户级 `strategy` 覆盖；解析顺序 MUST 为 alias → tenant → global。
+
+#### Scenario: Alias overrides global
+
+- **WHEN** 全局 strategy=weight，别名 `m` 配置 cost
+- **THEN** `OrderForAttempt("m", tenant)` 使用 cost 排序
+
+### Requirement: Success rate in stability scoring
+
+Health SHALL 记录成功/失败样本；`stability`/`hybrid` MUST 偏好更高成功率的健康渠道（同 priority/group 内）。
+
+#### Scenario: Higher success preferred
+
+- **WHEN** 两渠道同 priority/group，A 成功率显著高于 B，策略 stability
+- **THEN** A 排在 B 之前
+
+### Requirement: Weighted multi-key pool
+
+渠道多 Key 池 MUST 支持可选权重；缺省等权轮询。
+
+#### Scenario: Heavier key more often
+
+- **WHEN** 渠道 APIKeys=[k1,k2]、KeyWeights=[9,1]
+- **THEN** Credential 选择按权重分布（确定性测试用固定 rand）

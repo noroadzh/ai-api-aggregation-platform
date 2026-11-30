@@ -1,8 +1,12 @@
-import { Button, Card, Col, Row, Statistic, Table, Tag, Typography, message } from 'antd'
-import { useEffect, useState } from 'react'
+import { Button, Card, Col, DatePicker, Row, Space, Statistic, Table, Tag, Typography, message } from 'antd'
+import type { Dayjs } from 'dayjs'
+import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api/client'
-import type { UsageSummary as UsageSummaryType } from '../../types/api'
+import { DATE_FMT, formatDate } from '../../lib/date'
+import type { UsageRow, UsageSummary as UsageSummaryType } from '../../types/api'
 import { useAuth } from '../auth/AuthContext'
+
+const { RangePicker } = DatePicker
 
 function formatMicro(amountMicro: number, currency: string): string {
   return `${currency} ${(amountMicro / 1_000_000).toFixed(6)}`
@@ -13,16 +17,25 @@ export function UsageSummary() {
   const [summary, setSummary] = useState<UsageSummaryType | null>(null)
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null)
 
-  useEffect(() => {
+  const load = useCallback(() => {
     const path = session?.role === 'admin' ? '/api/admin/usage' : '/api/tenant/usage'
+    const params = new URLSearchParams()
+    if (range?.[0]) params.set('from', range[0].format(DATE_FMT))
+    if (range?.[1]) params.set('to', range[1].format(DATE_FMT))
+    const q = params.toString()
     setLoading(true)
     api
-      .get<UsageSummaryType>(path)
+      .get<UsageSummaryType>(q ? `${path}?${q}` : path)
       .then(setSummary)
       .catch((err: Error) => message.error(err.message))
       .finally(() => setLoading(false))
-  }, [session?.role])
+  }, [session?.role, range])
+
+  useEffect(() => {
+    load()
+  }, [load])
 
   async function onExport() {
     setExporting(true)
@@ -37,6 +50,32 @@ export function UsageSummary() {
     }
   }
 
+  async function onExportSettlement() {
+    setExporting(true)
+    try {
+      await api.download('/api/admin/exports/settlement.csv', 'settlement-by-channel.csv')
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '结算导出失败')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function onExportDeptCost() {
+    setExporting(true)
+    try {
+      const path =
+        session?.role === 'admin'
+          ? '/api/admin/exports/cost-by-department.csv'
+          : '/api/tenant/exports/cost-by-department.csv'
+      await api.download(path, 'cost-by-department.csv')
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '部门成本导出失败')
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const rows = summary?.rows ?? []
 
   return (
@@ -44,12 +83,28 @@ export function UsageSummary() {
       title="用量"
       loading={loading}
       extra={
-        <Button loading={exporting} onClick={() => void onExport()}>
-          导出 CSV
-        </Button>
+        <Space>
+          <RangePicker
+            format={DATE_FMT}
+            value={range}
+            onChange={(v) => setRange(v)}
+            allowClear
+          />
+          <Button loading={exporting} onClick={() => void onExport()}>
+            导出 CSV
+          </Button>
+          {session?.role === 'admin' ? (
+            <Button loading={exporting} onClick={() => void onExportSettlement()}>
+              结算 CSV
+            </Button>
+          ) : null}
+          <Button loading={exporting} onClick={() => void onExportDeptCost()}>
+            部门成本
+          </Button>
+        </Space>
       }
     >
-      <Typography.Paragraph type="secondary">计量明细；可导出 CSV 用于对账。</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">计量明细；可按日期筛选并导出 CSV 对账。</Typography.Paragraph>
       {summary ? (
         <Row gutter={16} style={{ marginBottom: 24 }}>
           <Col span={6}>
@@ -85,8 +140,17 @@ export function UsageSummary() {
           },
           {
             title: 'Tokens',
-            render: (_: unknown, row: { prompt_tokens: number; completion_tokens: number }) =>
-              `${row.prompt_tokens} / ${row.completion_tokens}`,
+            render: (_: unknown, row: UsageRow) => `${row.prompt_tokens} / ${row.completion_tokens}`,
+          },
+          {
+            title: '耗时(ms)',
+            dataIndex: 'latency_ms',
+            render: (ms?: number) => (ms && ms > 0 ? ms : '—'),
+          },
+          {
+            title: '时间',
+            dataIndex: 'created_at',
+            render: (v?: string) => formatDate(v),
           },
           {
             title: '状态',

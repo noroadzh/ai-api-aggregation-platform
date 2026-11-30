@@ -50,7 +50,7 @@ func NewMemory(cfg *conf.File) *Memory {
 		if role == "" {
 			continue
 		}
-		_ = m.createUnlocked(u.Username, u.Password, u.DisplayName, role, u.TenantID, u.BalanceMicro, u.Currency, false)
+		_ = m.createUnlocked(u.Username, u.Password, u.DisplayName, role, u.TenantID, u.ProjectID, u.BalanceMicro, u.Currency, false)
 		seeded = true
 	}
 	for _, u := range cfg.ConsoleUsers {
@@ -61,12 +61,12 @@ func NewMemory(cfg *conf.File) *Memory {
 		if _, ok := m.byUser[strings.ToLower(u.Username)]; ok {
 			continue
 		}
-		_ = m.createUnlocked(u.Username, u.Password, u.Username, role, u.TenantID, 0, "USD", false)
+		_ = m.createUnlocked(u.Username, u.Password, u.Username, role, u.TenantID, "", 0, "USD", false)
 		seeded = true
 	}
 	if !seeded {
-		_ = m.createUnlocked("admin", "admin-demo", "管理员", entity.UserRoleAdmin, "platform", 0, "USD", false)
-		_ = m.createUnlocked("user", "user-demo", "演示用户", entity.UserRoleUser, "tenant_default", 100_000_000, "USD", false)
+		_ = m.createUnlocked("admin", "admin-demo", "管理员", entity.UserRoleAdmin, "platform", "", 0, "USD", false)
+		_ = m.createUnlocked("user", "user-demo", "演示用户", entity.UserRoleUser, "tenant_default", "", 100_000_000, "USD", false)
 	}
 	// sync tenant balances into users when matching tenant_id
 	for _, t := range cfg.Tenants {
@@ -109,7 +109,7 @@ func (m *Memory) RequireEmailVerify() bool {
 	return m.requireEmailVerify
 }
 
-func (m *Memory) createUnlocked(username, password, display string, role entity.UserRole, tenantID string, balance int64, currency string, checkDup bool) error {
+func (m *Memory) createUnlocked(username, password, display string, role entity.UserRole, tenantID, projectID string, balance int64, currency string, checkDup bool) error {
 	userKey := strings.ToLower(strings.TrimSpace(username))
 	if userKey == "" || password == "" {
 		return fmt.Errorf("invalid_request")
@@ -149,7 +149,7 @@ func (m *Memory) createUnlocked(username, password, display string, role entity.
 	rec := &record{
 		User: entity.User{
 			ID: id, Username: strings.TrimSpace(username), DisplayName: display,
-			Role: role, TenantID: tenantID, BalanceMicro: balance, Currency: currency,
+			Role: role, TenantID: tenantID, ProjectID: projectID, BalanceMicro: balance, Currency: currency,
 			Status: status, EmailVerified: emailVerified, CreatedAt: time.Now().UTC().Format(time.RFC3339),
 		},
 		PasswordHash: string(hash),
@@ -170,7 +170,7 @@ func (m *Memory) Register(username, password, displayName string) (entity.User, 
 	if !m.allowRegister {
 		return entity.User{}, fmt.Errorf("register_disabled")
 	}
-	if err := m.createUnlocked(username, password, displayName, entity.UserRoleUser, "", m.bonusMicro, "USD", true); err != nil {
+	if err := m.createUnlocked(username, password, displayName, entity.UserRoleUser, "", "", m.bonusMicro, "USD", true); err != nil {
 		return entity.User{}, err
 	}
 	return m.byUser[strings.ToLower(strings.TrimSpace(username))].User, nil
@@ -257,7 +257,7 @@ func (m *Memory) EnsureOIDCUser(email, display string) (entity.User, error) {
 	if display == "" {
 		display = email
 	}
-	if err := m.createUnlocked(email, pass, display, entity.UserRoleUser, "", m.bonusMicro, "USD", true); err != nil {
+	if err := m.createUnlocked(email, pass, display, entity.UserRoleUser, "", "", m.bonusMicro, "USD", true); err != nil {
 		return entity.User{}, err
 	}
 	rec := m.byUser[email]
@@ -304,6 +304,7 @@ func (m *Memory) IssueSession(u entity.User) (entity.Session, error) {
 	}
 	sess := entity.Session{
 		Token: tok, Role: role, TenantID: u.TenantID, Username: u.Username,
+		ProjectID: u.ProjectID, DepartmentID: u.DepartmentID,
 		ExpiresAt: time.Now().Add(24 * time.Hour),
 	}
 	if err := m.putSession(sess); err != nil {
@@ -371,24 +372,26 @@ func (m *Memory) List() []entity.User {
 	return out
 }
 
-func (m *Memory) CreateAdmin(username, password, display string, role entity.UserRole, tenantID string, balance int64) (entity.User, error) {
+func (m *Memory) CreateAdmin(username, password, display string, role entity.UserRole, tenantID, projectID string, balance int64) (entity.User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if role == "" {
 		role = entity.UserRoleUser
 	}
-	if err := m.createUnlocked(username, password, display, role, tenantID, balance, "USD", true); err != nil {
+	if err := m.createUnlocked(username, password, display, role, tenantID, projectID, balance, "USD", true); err != nil {
 		return entity.User{}, err
 	}
 	return m.byUser[strings.ToLower(strings.TrimSpace(username))].User, nil
 }
 
 type PatchUser struct {
-	DisplayName  *string
-	Status       *string
-	Role         *entity.UserRole
-	BalanceMicro *int64
-	Password     *string
+	DisplayName   *string
+	Status        *string
+	Role          *entity.UserRole
+	ProjectID     *string
+	DepartmentID  *string
+	BalanceMicro  *int64
+	Password      *string
 }
 
 func (m *Memory) Patch(id string, p PatchUser) (entity.User, error) {
@@ -406,6 +409,12 @@ func (m *Memory) Patch(id string, p PatchUser) (entity.User, error) {
 	}
 	if p.Role != nil && (*p.Role == entity.UserRoleAdmin || *p.Role == entity.UserRoleUser) {
 		rec.Role = *p.Role
+	}
+	if p.ProjectID != nil {
+		rec.ProjectID = *p.ProjectID
+	}
+	if p.DepartmentID != nil {
+		rec.DepartmentID = *p.DepartmentID
 	}
 	if p.BalanceMicro != nil {
 		rec.BalanceMicro = *p.BalanceMicro

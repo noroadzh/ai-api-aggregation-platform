@@ -70,12 +70,14 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(u.Username, "login", string(u.Role), "")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"token":        sess.Token,
-		"role":         sess.Role,
-		"tenant_id":    sess.TenantID,
-		"username":     sess.Username,
-		"display_name": u.DisplayName,
-		"user":         u,
+		"token":         sess.Token,
+		"role":          sess.Role,
+		"tenant_id":     sess.TenantID,
+		"username":      sess.Username,
+		"display_name":  u.DisplayName,
+		"project_id":    sess.ProjectID,
+		"department_id": sess.DepartmentID,
+		"user":          u,
 	})
 }
 
@@ -172,6 +174,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		DisplayName  string          `json:"display_name"`
 		Role         entity.UserRole `json:"role"`
 		TenantID     string          `json:"tenant_id"`
+		ProjectID    string          `json:"project_id"`
 		BalanceMicro int64           `json:"balance_micro"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Username == "" || body.Password == "" {
@@ -182,7 +185,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal_error", "user store unavailable")
 		return
 	}
-	u, err := s.Ctrl.Users.CreateAdmin(body.Username, body.Password, body.DisplayName, body.Role, body.TenantID, body.BalanceMicro)
+	u, err := s.Ctrl.Users.CreateAdmin(body.Username, body.Password, body.DisplayName, body.Role, body.TenantID, body.ProjectID, body.BalanceMicro)
 	if err != nil {
 		if err.Error() == "username_taken" {
 			writeErr(w, http.StatusConflict, "username_taken", "username taken")
@@ -202,6 +205,7 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		DisplayName  *string          `json:"display_name"`
 		Status       *string          `json:"status"`
 		Role         *entity.UserRole `json:"role"`
+		ProjectID    *string          `json:"project_id"`
 		BalanceMicro *int64           `json:"balance_micro"`
 		Password     *string          `json:"password"`
 	}
@@ -215,7 +219,7 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.Ctrl.Users.Patch(id, userstore.PatchUser{
 		DisplayName: body.DisplayName, Status: body.Status, Role: body.Role,
-		BalanceMicro: body.BalanceMicro, Password: body.Password,
+		ProjectID: body.ProjectID, BalanceMicro: body.BalanceMicro, Password: body.Password,
 	})
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", "user not found")

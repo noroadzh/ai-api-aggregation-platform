@@ -7,6 +7,7 @@ type Principal struct {
 	TenantID      string
 	Prefix        string
 	ProjectID     string
+	DepartmentID  string
 	AllowedModels []string
 	AllowedIPs    []string
 	ExpiresAt     time.Time

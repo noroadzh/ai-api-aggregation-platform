@@ -59,6 +59,7 @@ func buildWithControlCfg(t *testing.T, cfg *conf.File) *httptest.Server {
 	ctrl.SetUsers(users)
 	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
 	srv := httpserver.New(auth, chat.New(router, reg, meter, prices), catalog.New(cfg.DomainAliases()), meter, ctrl, nil)
+	srv.Router = router
 	srv.SetAudit(audit.NewMemory())
 	return httptest.NewServer(srv.Handler())
 }
@@ -166,6 +167,90 @@ func TestAdminPriceBooks(t *testing.T) {
 	}
 	if books[0]["id"] != "pb_default" {
 		t.Fatalf("id=%v", books[0]["id"])
+	}
+}
+
+func TestAdminRoutingStrategy(t *testing.T) {
+	ts := buildWithControl(t)
+	defer ts.Close()
+	tok := loginToken(t, ts, "/api/admin/login", "admin", "admin-demo")
+
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/admin/routing", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("get routing %d", res.StatusCode)
+	}
+
+	req2, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/admin/routing", bytes.NewBufferString(`{"strategy":"cost"}`))
+	req2.Header.Set("Authorization", "Bearer "+tok)
+	req2.Header.Set("Content-Type", "application/json")
+	res2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != 200 {
+		t.Fatalf("put routing %d", res2.StatusCode)
+	}
+	var body map[string]any
+	_ = json.NewDecoder(res2.Body).Decode(&body)
+	if body["strategy"] != "cost" {
+		t.Fatalf("got %v", body)
+	}
+
+	req3, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/admin/routing", bytes.NewBufferString(`{"alias_strategies":{"gpt-demo":"hybrid"}}`))
+	req3.Header.Set("Authorization", "Bearer "+tok)
+	req3.Header.Set("Content-Type", "application/json")
+	res3, err := http.DefaultClient.Do(req3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res3.Body.Close()
+	_ = json.NewDecoder(res3.Body).Decode(&body)
+	as, _ := body["alias_strategies"].(map[string]any)
+	if as["gpt-demo"] != "hybrid" {
+		t.Fatalf("alias strategies %v", body)
+	}
+}
+
+func TestTenantDepartments(t *testing.T) {
+	ts := buildWithControl(t)
+	defer ts.Close()
+	tok := loginToken(t, ts, "/api/tenant/login", "tenant", "tenant-demo")
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/tenant/departments", bytes.NewBufferString(`{"name":"研发"}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 201 {
+		t.Fatalf("create dept %d", res.StatusCode)
+	}
+	var dept map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&dept)
+	if dept["name"] != "研发" {
+		t.Fatalf("%v", dept)
+	}
+
+	req2, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/tenant/departments", nil)
+	req2.Header.Set("Authorization", "Bearer "+tok)
+	res2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	var list []map[string]any
+	_ = json.NewDecoder(res2.Body).Decode(&list)
+	if len(list) < 1 {
+		t.Fatal("expected departments")
 	}
 }
 
@@ -454,6 +539,94 @@ func TestAuditLogsAfterLogin(t *testing.T) {
 	_ = json.NewDecoder(res.Body).Decode(&logs)
 	if len(logs) == 0 || logs[0]["action"] != "login" {
 		t.Fatalf("%v", logs)
+	}
+}
+
+func TestTenantRotateKey(t *testing.T) {
+	ts := buildWithControl(t)
+	defer ts.Close()
+	tok := loginToken(t, ts, "/api/tenant/login", "tenant", "tenant-demo")
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/tenant/keys", bytes.NewBufferString(`{"name":"rot"}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 201 {
+		t.Fatalf("create %d", res.StatusCode)
+	}
+	var created struct {
+		Key       map[string]any `json:"key"`
+		Plaintext string         `json:"plaintext"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&created)
+	id, _ := created.Key["id"].(string)
+	if id == "" || created.Plaintext == "" {
+		t.Fatalf("%+v", created)
+	}
+
+	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/tenant/keys/"+id+"/rotate", nil)
+	req2.Header.Set("Authorization", "Bearer "+tok)
+	res2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != 200 {
+		t.Fatalf("rotate %d", res2.StatusCode)
+	}
+	var rotated struct {
+		Plaintext string `json:"plaintext"`
+	}
+	_ = json.NewDecoder(res2.Body).Decode(&rotated)
+	if rotated.Plaintext == "" || rotated.Plaintext == created.Plaintext {
+		t.Fatalf("plaintext=%q old=%q", rotated.Plaintext, created.Plaintext)
+	}
+}
+
+func TestUsageDateFilter(t *testing.T) {
+	cfg := &conf.File{
+		APIKeys:      []conf.APIKeyPlain{{ID: "k1", TenantID: "t1", Key: "sk-test", Prefix: "sk-te"}},
+		ConsoleUsers: []conf.ConsoleUser{{Username: "tenant", Password: "tenant-demo", Role: "tenant", TenantID: "t1"}},
+	}
+	auth := authn.NewStore(cfg.APIKeys)
+	store := controlstore.NewMemory(cfg, auth, nil)
+	meter := metering.NewMemory()
+	meter.Emit(entity.UsageRecord{
+		RequestID: "in", TenantID: "t1", Status: "success", CreatedAt: "2026-11-15T10:00:00Z", LatencyMs: 42,
+	})
+	meter.Emit(entity.UsageRecord{
+		RequestID: "out", TenantID: "t1", Status: "success", CreatedAt: "2026-10-01T10:00:00Z",
+	})
+	ctrl := control.New(store, meter, cfg.DomainPriceBook())
+	ctrl.SetUsers(userstore.NewMemory(cfg))
+	reg := provider.NewRegistry(openaiadapter.New(http.DefaultClient))
+	router := routing.New(nil, nil, nil)
+	srv := httpserver.New(auth, chat.New(router, reg, meter, cfg.DomainPriceBook()), catalog.New(nil), meter, ctrl, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	tok := loginToken(t, ts, "/api/tenant/login", "tenant", "tenant-demo")
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/tenant/usage?from=2026-11-01&to=2026-11-30", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("%d", res.StatusCode)
+	}
+	var sum entity.UsageSummaryView
+	_ = json.NewDecoder(res.Body).Decode(&sum)
+	if sum.RequestCount != 1 || len(sum.Rows) != 1 || sum.Rows[0].RequestID != "in" {
+		t.Fatalf("%+v", sum)
+	}
+	if sum.Rows[0].LatencyMs != 42 {
+		t.Fatalf("latency=%d", sum.Rows[0].LatencyMs)
 	}
 }
 

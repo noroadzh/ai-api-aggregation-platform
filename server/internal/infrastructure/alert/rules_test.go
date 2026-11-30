@@ -24,7 +24,7 @@ func TestRulesThreshold(t *testing.T) {
 	if a.n.Load() != 1 {
 		t.Fatalf("n=%d", a.n.Load())
 	}
-	r.ChannelOK("c1")
+	r.ChannelOK("c1", 0)
 	r.ChannelFailed("c1")
 	if a.n.Load() != 1 {
 		t.Fatal("reset failed")

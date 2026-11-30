@@ -12,6 +12,7 @@ export function UserList() {
     password: string
     display_name?: string
     role: Role
+    project_id?: string
     balance: number
   }>()
 
@@ -31,6 +32,7 @@ export function UserList() {
     password: string
     display_name?: string
     role: Role
+    project_id?: string
     balance: number
   }) {
     setBusy(true)
@@ -40,6 +42,7 @@ export function UserList() {
         password: values.password,
         display_name: values.display_name?.trim() || values.username.trim(),
         role: values.role,
+        project_id: values.project_id?.trim() || undefined,
         balance_micro: Math.round(Number(values.balance || 0) * 1_000_000),
       })
       form.resetFields()
@@ -54,7 +57,7 @@ export function UserList() {
 
   return (
     <Card title="用户管理">
-      <Typography.Paragraph type="secondary">创建用户、启停账号、查看余额。</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">创建用户、启停账号、查看余额；可绑 project_id 作为项目子账号。</Typography.Paragraph>
       <Form
         form={form}
         layout="inline"
@@ -79,6 +82,9 @@ export function UserList() {
               { value: 'admin', label: '管理员' },
             ]}
           />
+        </Form.Item>
+        <Form.Item name="project_id">
+          <Input placeholder="项目 ID（可选）" />
         </Form.Item>
         <Form.Item name="balance">
           <InputNumber min={0} placeholder="初始余额（元）" />
@@ -108,6 +114,11 @@ export function UserList() {
           },
           { title: '角色', dataIndex: 'role', render: (r: Role) => ROLE_LABEL[r] ?? r },
           { title: '租户', dataIndex: 'tenant_id', render: (id: string) => <Typography.Text code>{id}</Typography.Text> },
+          {
+            title: '项目',
+            dataIndex: 'project_id',
+            render: (id?: string) => (id ? <Typography.Text code>{id}</Typography.Text> : '—'),
+          },
           {
             title: '余额',
             render: (_: unknown, u: ConsoleUser) => `${u.currency} ${(u.balance_micro / 1_000_000).toFixed(2)}`,
