@@ -6,37 +6,33 @@
 |---|---|---|
 | 形态 | SaaS + 私有化双形态同源 | [ADR 0001](./docs/adr/0001-dual-form-greenfield.md) |
 | 技术栈 | Go 服务 + React/TS 控制台 | 同上 |
-| MVP 上游 | OpenAI + Anthropic | [PRD](./docs/02-需求与设计/PRD-AI-API聚合平台.md) |
+| 上游 | OpenAI / Anthropic（首发）+ Azure / Gemini / Bedrock / OpenAI 兼容 | [PRD](./docs/02-需求与设计/PRD-AI-API聚合平台.md) |
 | 计费货币 | USD + CNY；内部 micro，对客到分 | [计费货币与汇兑口径](./docs/01-售前与商务/计费货币与汇兑口径.md) |
 | 私有化许可 | 软件许可（非 LLM 转售牌照） | [私有化许可模型说明](./docs/01-售前与商务/私有化许可模型说明.md) |
 | 存储 | PostgreSQL + Redis | [ADR 0004](./docs/adr/0004-postgres-redis.md) |
+| 正式版 | Formal V1 可售基线已齐 | 见下方进度 |
 
 ## 当前进度
 
 | 里程碑 | 状态 | 说明 |
 |---|---|---|
-| 售前 / 需求 / 概设详设 / ADR | 已落地 | 见 [`docs/00-文档清单.md`](./docs/00-文档清单.md) |
-| M1 数据面 Gateway MVP | 已落地并归档 | 主规格 [`openspec/specs/`](./openspec/specs/)；归档 [`openspec/changes/archive/2026-11-30-gateway-mvp-foundation/`](./openspec/changes/archive/2026-11-30-gateway-mvp-foundation/) |
-| 企业分层（Go） | 已落地 | [ADR 0002](./docs/adr/0002-enterprise-go-layers.md) |
-| 控制台 M2 + 控制面 API | P1 已接线 | 登录/渠道/别名/Keys/用量/账单调 `/api/*`；change：`openspec/changes/control-plane-console-mvp/` |
-| PG/Redis | 可选接线 | Compose + 迁移；配置 `postgres.dsn` / `redis.addr` 后用量落库、RPM 走 Redis；见 [`docs/03-交付实施/本地依赖-Compose.md`](./docs/03-交付实施/本地依赖-Compose.md) |
-| 价目批价 / 配额限流 / 双形态 | 已做 MVP | P3–P5；见 roadmap；形态样例 `configs/private|saas.example.yaml`，手册 [`docs/03-交付实施/双形态部署.md`](./docs/03-交付实施/双形态部署.md) |
-| 运营可观测（审计/告警/对账） | 已做 MVP | 审计页 + webhook + usage CSV；见 [`docs/04-运维与运营/告警与对账.md`](./docs/04-运维与运营/告警与对账.md) |
-| 统一用户登录 / 用户管理 | 已做 MVP | NewAPI 式账号密码 + 可配置注册；见 [`docs/02-需求与设计/统一用户登录与用户管理.md`](./docs/02-需求与设计/统一用户登录与用户管理.md) |
-| 用户落 PG（可选） | 已做 | 配置 `postgres.dsn` 后用户写穿 PG（迁移含 `002_users_extend`）；无 DSN 仍内存 |
-| 渠道 / 模型别名 CRUD | 已做 | 控制台可创建/编辑/删除；密钥列表不回显；变更刷新路由 |
-| P9–P15 | 已做 MVP | 钱包充值码、Key/账单/渠道密文可选落库、`/metrics`、连续失败告警、邮箱验证 + OIDC 入口 |
-| PRD 补齐 | 已做 MVP | 多上游适配、Embeddings、评分路由/并发/降级、RBAC、Key 约束、许可校验、结算 CSV、OpenAPI |
+| 售前 / 需求 / 概设详设 / ADR | 已落地 | [`docs/00-文档清单.md`](./docs/00-文档清单.md) |
+| M1 数据面 Gateway | 已完成 | Chat 流式、多适配器、路由 failover、Key/限流/计量 |
+| M2 控制台 + 控制面 API | 已完成 | 渠道 / 模型 / 价目 / Keys / 项目·部门 / 用量 / 账单 / 审计；`web/` 已接线 |
+| M3 双形态 + PG/Redis | 已完成 | `configs/private\|saas.example.yaml`；Compose；`require_persist` 生产强制 |
+| M4 / Formal V1 | 已完成 | Key 轮换宽限期、泄露扫描、许可/证书告警、正式版文档口径 |
+| Wave 2 + 加厚 | 已完成 | 渠道分组、排队/缓存、价目 CRUD+PG、部门配额、edits/speech、作用域路由策略 |
+| PRD soft gaps | 已收口 | 成功率健康、Key 权重、可解释路由头、结算/部门成本导出 |
 
-**数据面已具备：** Chat（含流式）、`/v1/models`、`/healthz`、`/metrics`、API Key、路由 failover、用量与控制面 CRUD/钱包。
+**归档 OpenSpec：** [`openspec/changes/archive/`](./openspec/changes/archive/)（含 `formal-v1-*`、`v1-thicken-gaps`、`prd-soft-gaps`）。主规格：[`openspec/specs/`](./openspec/specs/)。
 
-**控制台演示账号：** `admin` / `admin-demo`，`user` / `user-demo`。
+**数据面：** `/v1/chat/completions`（流式）、`/v1/models`、embeddings / images（含 edits）/ audio（transcriptions + speech）、`/healthz` `/readyz` `/metrics`。
 
-**规格：** 主规格见 [`openspec/specs/`](./openspec/specs/)；已实现 change 均已归档。可观测说明 [`docs/04-运维与运营/可观测性.md`](./docs/04-运维与运营/可观测性.md)。OIDC 本地可用 `auth.oidc.allow_dev_bypass`（`code=dev&email=`）。
+**控制台：** 总览、渠道、模型、价目、令牌、项目/部门、用量（含结算/部门成本 CSV）、账单、用户、钱包、审计、个人中心。演示账号：`admin` / `admin-demo`，`user` / `user-demo`。
 
-**测试：** 用例编写说明与用例文档见 [`docs/05-测试/`](./docs/05-测试/)；自动化：`cd server && go test ./...`（含 `tests/integration`），`cd web && npm test`，`cd web && npm run test:e2e`；CI：`.github/workflows/ci.yml`。
+**测试：** [`docs/05-测试/`](./docs/05-测试/)；`cd server && go test ./...`；`cd web && npm test` / `npm run test:e2e`；CI：`.github/workflows/ci.yml`。
 
-**一键本地栈：** `cd deploy && docker compose up -d --build` → `http://localhost:8080`；可选 `--profile oidc` / `--profile observe`；持久化验收 `./scripts/acceptance-persist.sh`；接入见 [`docs/03-交付实施/接入指南.md`](./docs/03-交付实施/接入指南.md)；安全见 [`docs/03-交付实施/安全配置要点.md`](./docs/03-交付实施/安全配置要点.md)。
+**一键本地栈：** `cd deploy && docker compose up -d --build` → `http://localhost:8080`；可选 `--profile oidc` / `--profile observe`；持久化验收 `./scripts/acceptance-persist.sh`。
 
 ## 仓库结构
 
@@ -45,18 +41,20 @@
 ├── server/                 # Go：数据面 Gateway（企业分层）
 │   ├── cmd/gateway/        # 组合根
 │   ├── configs/            # 示例配置（勿提交真实密钥）
+│   ├── migrations/         # PostgreSQL 迁移
 │   └── internal/
 │       ├── domain/         # 实体 / 端口 / 策略
 │       ├── application/    # 用例
 │       ├── interfaces/     # HTTP
-│       └── infrastructure/ # 鉴权、路由、Provider、计量
-├── web/                    # Vite + React + TS 控制台
+│       └── infrastructure/ # 鉴权、路由、Provider、计量、告警…
+├── web/                    # Vite + React + TS + Ant Design 控制台
 │   └── src/
 │       ├── app/ pages/ features/
 │       ├── components/{ui,layout}
 │       └── api/ types/ styles/
-├── docs/                   # 人读文档（售前 / 设计 / ADR）
-├── openspec/               # 行为契约（change / specs）
+├── deploy/                 # Compose 全栈（Gateway + PG + Redis，可选 OIDC/Observe）
+├── docs/                   # 人读文档（售前 / 设计 / 交付 / 运维 / 测试）
+├── openspec/               # 行为契约（specs + archived changes）
 ├── .cursor/plan/           # 施工单
 ├── .cursor/agents/         # 子代理定义
 └── AGENTS.md               # Agent 总约束
@@ -70,10 +68,11 @@
 
 - Go（建议 1.22+；本机可用 `~/.local/go`）
 - Node.js 20+（前端）
+- 可选：Docker Compose（PG/Redis 全栈）
 
 ### 1. 启动 Gateway（含控制台）
 
-先构建前端静态资源（否则打开 `http://127.0.0.1:8080/` 只会看到搭建提示页，旧进程则是裸 404）：
+先构建前端静态资源：
 
 ```bash
 cd web && npm install && npm run build && cd ..
@@ -86,10 +85,10 @@ cp configs/private.example.yaml configs/gateway.local.yaml   # 或 saas.example.
 # 编辑 gateway.local.yaml：替换 demo API Key 与上游 api_key
 go test ./...
 go run ./cmd/gateway -config configs/gateway.local.yaml -web ../web/dist
-# 默认监听 :8080 —— 浏览器打开 http://127.0.0.1:8080/ 即控制台
+# 默认监听 :8080 —— 浏览器打开 http://127.0.0.1:8080/
 ```
 
-开发态也可用 `cd web && npm run dev`（:5173，API 代理到 :8080）；**不要只开 Gateway 却把前端路由当成 API 路径访问。**
+开发态可用 `cd web && npm run dev`（:5173，API 代理到 :8080）。
 
 示例请求（示例配置中的 demo Key）：
 
@@ -107,7 +106,7 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 
 上游真实调用需在配置里填入有效供应商密钥；**单测默认不打外网**，Provider 可 stub。
 
-### 2. 启动控制台
+### 2. 启动控制台（开发）
 
 ```bash
 cd web
@@ -117,17 +116,24 @@ npm run dev          # http://127.0.0.1:5173
 npm run typecheck && npm test && npm run build
 ```
 
-当前页面：总览（健康检查）、渠道 / API Keys / 用量（管理 API 未就绪时降级提示）。结构约定见 [`web/README.md`](./web/README.md)。
+结构约定见 [`web/README.md`](./web/README.md)。
 
-### 数据面 API（MVP）
+### 数据面与控制面 API（摘要）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/healthz` | 存活 |
-| GET | `/v1/models` | 租户可见模型别名（需 Bearer） |
-| POST | `/v1/chat/completions` | OpenAI 兼容 Chat（需 Bearer） |
+| GET | `/healthz` `/readyz` | 存活 / 就绪（可探 PG·Redis） |
+| GET | `/metrics` | Prometheus |
+| GET | `/v1/models` | 模型别名（Bearer） |
+| POST | `/v1/chat/completions` | Chat（含 stream；Bearer） |
+| POST | `/v1/embeddings` | Embeddings |
+| POST | `/v1/images/generations` `/v1/images/edits` | 图像 |
+| POST | `/v1/audio/transcriptions` `/v1/audio/speech` | 音频 |
+| `*` | `/api/admin/*` `/api/tenant/*` | 控制面（渠道、别名、价目、Key、用量、账单、审计等） |
 
-控制面草图（后续）：`/api/admin/*`、`/api/tenant/*`，见 [详细设计](./docs/02-需求与设计/详细设计.md) §4。
+OpenAPI：[`docs/03-交付实施/openapi-v1.yaml`](./docs/03-交付实施/openapi-v1.yaml)。详设：[`docs/02-需求与设计/详细设计.md`](./docs/02-需求与设计/详细设计.md)。
+
+路由调试：请求头 `X-Debug-Routing: 1` 可返回 `X-Routing-Strategy` / `X-Routing-Channel` / `X-Routing-Candidates`。
 
 ## 文档怎么读
 
@@ -135,18 +141,17 @@ npm run typecheck && npm test && npm run build
 
 | 你想… | 先看 |
 |---|---|
-| 对外讲清产品 / 商务 | [`docs/01-售前与商务/`](./docs/01-售前与商务/)（建议书 → 竞品 → 口径 / 许可 / 汇兑 → 报价） |
+| 对外讲清产品 / 商务 | [`docs/01-售前与商务/`](./docs/01-售前与商务/) |
 | 做功能与验收 | [PRD](./docs/02-需求与设计/PRD-AI-API聚合平台.md) → [概要设计](./docs/02-需求与设计/概要设计.md) → [详细设计](./docs/02-需求与设计/详细设计.md) |
+| 部署 / 接入 | [`docs/03-交付实施/`](./docs/03-交付实施/)（[双形态部署](./docs/03-交付实施/双形态部署.md)、[Compose](./docs/03-交付实施/本地依赖-Compose.md)、[接入指南](./docs/03-交付实施/接入指南.md)） |
+| 告警与可观测 | [`docs/04-运维与运营/`](./docs/04-运维与运营/) |
+| 测试用例 | [`docs/05-测试/`](./docs/05-测试/) |
 | 理解为何不 fork | [ADR 0001](./docs/adr/0001-dual-form-greenfield.md) |
-| 改 Go 分层 | [ADR 0002](./docs/adr/0002-enterprise-go-layers.md) + [`server/README.md`](./server/README.md) |
-| 改前端结构 | [ADR 0003](./docs/adr/0003-web-component-architecture.md) + [`web/README.md`](./web/README.md) |
-| 实现行为是否合规 | [`openspec/`](./openspec/) 当前 change 的 specs / tasks |
+| 实现行为是否合规 | [`openspec/specs/`](./openspec/specs/) |
 
 `docs/01` 可对外；概设 / 详设 / ADR 默认内部。
 
 ## 开发流程（Agent / 人工）
-
-统一顺序：
 
 ```text
 Plan 模式对齐（复杂取舍）
@@ -161,9 +166,6 @@ Plan 模式对齐（复杂取舍）
 |---|---|
 | Agent 总约束 | [`AGENTS.md`](./AGENTS.md) |
 | 统一开发流 | [`.cursor/rules/dev-workflow.mdc`](./.cursor/rules/dev-workflow.mdc) |
-| Superpowers 映射 | [`.cursor/rules/superpowers-mapping.mdc`](./.cursor/rules/superpowers-mapping.mdc) |
-| OpenSpec × Plan | [`.cursor/rules/openspec-plan-workflow.mdc`](./.cursor/rules/openspec-plan-workflow.mdc) |
-| 代码布局 | [`.cursor/rules/code-layout.mdc`](./.cursor/rules/code-layout.mdc) |
 | 施工单 | [`.cursor/plan/`](./.cursor/plan/) |
 | 子代理 | [`.cursor/agents/`](./.cursor/agents/) |
 
@@ -172,13 +174,11 @@ Plan 模式对齐（复杂取舍）
 ## 安全与提交注意
 
 - 不要提交真实 `.env`、供应商密钥、客户账单明文；示例配置里的 key 仅本地 demo
-- Key 仅存哈希；明文只在创建时返回一次（设计约束）
+- Key 仅存哈希；明文只在创建/轮换时返回一次
 - `web/node_modules/`、`web/dist/` 已由 `.gitignore` 排除
 - 上游调用必须可 stub；CI/单测默认不打真实供应商网络
+- 生产建议：`deployment.require_persist: true` + 配置 `postgres.dsn` / `redis.addr`；关闭 OIDC dev bypass 与 `expose_verify_token`
 
-## 下一步（建议）
+## 明确非目标（V1）
 
-1. 控制面 API（渠道 / Key / 用量）并接到 `web/` features  
-2. PostgreSQL / Redis 持久化与用量落库  
-3. 价目与 USD/CNY 出账最小闭环  
-4. 部署手册（`docs/03`）与运维告警（`docs/04`）
+自研模型训练、完整工单系统、AGPL 竞品 fork、Agent/MCP 全量、语义缓存等更深演进——见 PRD §6。后续可选：部门树形组织、控制台延迟图表、科目级分摊账等体验加厚。
