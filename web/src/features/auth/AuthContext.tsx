@@ -26,7 +26,12 @@ function applyAuthResponse(res: {
   display_name?: string
   project_id?: string
 }): Session {
-  const role = (res.role === 'admin' || res.role === 'operator' ? 'admin' : 'user') as Role
+  let role: Role = 'user'
+  if (res.role === 'admin' || res.role === 'operator' || res.role === 'readonly') {
+    role = res.role
+  } else if (res.role === 'user' || res.role === 'tenant') {
+    role = 'user'
+  }
   const next = writeSession({
     role,
     token: res.token,

@@ -21,6 +21,7 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/cache"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/conf"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/metrics"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/reqlog"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/wallet"
 )
@@ -31,8 +32,11 @@ type Server struct {
 	Catalog   *catalog.Service
 	Meter     port.UsageMeter
 	Ctrl      *control.Service
-	RateLimit port.RateLimiter
-	Balance   port.BalanceBook
+	RateLimit       port.RateLimiter
+	TenantRateLimit port.RateLimiter // optional tenant-dimension RPM/TPM
+	TenantModelRL   port.RateLimiter // optional tenant+model RPM/TPM
+	BodyStore       *reqlog.BodyStore
+	Balance         port.BalanceBook
 	Audit     port.AuditLog
 	Alerter   port.Alerter
 	Wallet            *wallet.Store
@@ -168,6 +172,14 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, http.StatusUnauthorized, "invalid_api_key", "Invalid API key")
 			return
 		}
+		if s.TenantRateLimit != nil && p.TenantID != "" && !s.TenantRateLimit.Allow("tenant:"+p.TenantID) {
+			s.alert(entity.AlertEvent{
+				Type: "rate_limit_exceeded", Severity: "warning", Message: "tenant RPM exceeded",
+				TenantID: p.TenantID, KeyID: p.KeyID,
+			})
+			writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "tenant rate limit exceeded")
+			return
+		}
 		if s.RateLimit != nil && !s.RateLimit.Allow(p.KeyID) {
 			s.alert(entity.AlertEvent{
 				Type: "rate_limit_exceeded", Severity: "warning", Message: "RPM exceeded",
@@ -220,6 +232,20 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
 		return
 	}
+	if s.BodyStore != nil {
+		snippet := req.Model
+		if len(req.Messages) > 0 {
+			snippet = reqlog.Redact(req.Messages[0].Content, 64)
+		}
+		s.BodyStore.Put(reqID, snippet)
+	}
+	if s.TenantModelRL != nil && p.TenantID != "" && req.Model != "" {
+		dim := "tenant:" + p.TenantID + ":model:" + req.Model
+		if !s.TenantModelRL.Allow(dim) {
+			writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "tenant model rate limit exceeded")
+			return
+		}
+	}
 	if !authn.AllowModel(p, req.Model) {
 		writeErr(w, http.StatusForbidden, "model_not_allowed", "model not allowed for this key")
 		return
@@ -271,6 +297,17 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := s.Safety.Check(r.Context(), p.TenantID, p.KeyID, req.Model, texts); err != nil {
 			writeErr(w, http.StatusBadRequest, "content_blocked", err.Error())
+			return
+		}
+	}
+	if s.TenantRateLimit != nil && p.TenantID != "" && !s.TenantRateLimit.ReserveTPM("tenant:"+p.TenantID, estimate) {
+		writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "tenant token rate limit exceeded")
+		return
+	}
+	if s.TenantModelRL != nil && p.TenantID != "" && req.Model != "" {
+		dim := "tenant:" + p.TenantID + ":model:" + req.Model
+		if !s.TenantModelRL.ReserveTPM(dim, estimate) {
+			writeErr(w, http.StatusTooManyRequests, "rate_limit_exceeded", "tenant model token rate limit exceeded")
 			return
 		}
 	}

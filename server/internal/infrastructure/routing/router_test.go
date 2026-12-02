@@ -34,6 +34,26 @@ func TestPriorityPreferred(t *testing.T) {
 	}
 }
 
+func TestScorePrefersCheaperHealthy(t *testing.T) {
+	r := routing.New(
+		[]entity.ModelAlias{{Alias: "m", Channels: []string{"cheap", "pricey"}}},
+		[]entity.Channel{
+			{ID: "cheap", Provider: "openai", Weight: 1, Priority: 10, Enabled: true, CostPromptMicroPer1K: 100, CostCompletionMicroPer1K: 100},
+			{ID: "pricey", Provider: "openai", Weight: 1, Priority: 10, Enabled: true, CostPromptMicroPer1K: 9_000_000, CostCompletionMicroPer1K: 9_000_000},
+		},
+		rand.New(rand.NewSource(1)),
+	)
+	r.SetStrategy("score")
+	r.SetWeights(routing.ScoreWeights{Cost: 10, Latency: 0, Success: 0, Priority: 0})
+	ord, err := r.OrderForAttempt("m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ord[0].ID != "cheap" {
+		t.Fatalf("got %s want cheap", ord[0].ID)
+	}
+}
+
 func TestGroupPreferredWithinPriority(t *testing.T) {
 	r := routing.New(
 		[]entity.ModelAlias{{Alias: "m", Channels: []string{"relay", "official"}}},

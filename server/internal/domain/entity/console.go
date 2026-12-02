@@ -104,12 +104,13 @@ type Project struct {
 }
 
 type Invoice struct {
-	ID          string `json:"id"`
-	TenantID    string `json:"tenant_id"`
-	Period      string `json:"period"`
-	Currency    string `json:"currency"`
-	AmountMicro int64  `json:"amount_micro"`
-	Status      string `json:"status"`
+	ID                 string `json:"id"`
+	TenantID           string `json:"tenant_id"`
+	Period             string `json:"period"`
+	Currency           string `json:"currency"`
+	AmountMicro        int64  `json:"amount_micro"`
+	AmountDisplayMinor int64  `json:"amount_display_minor"` // fen/cent; half-up from micro
+	Status             string `json:"status"`
 }
 
 type UsageSummaryView struct {

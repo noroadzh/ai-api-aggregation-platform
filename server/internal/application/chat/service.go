@@ -73,7 +73,7 @@ func (s *Service) SetFX(rates []entity.FXRate) { s.FXRates = rates }
 func (s *Service) SetTenantCurrency(fn func(string) string) { s.TenantCurrency = fn }
 
 func (s *Service) price(rec *entity.UsageRecord) {
-	if item, ok := policy.FindPrice(s.Prices, rec.ModelAlias); ok {
+	if item, ok := policy.FindPrice(s.Prices, rec.ModelAlias, rec.ChannelID); ok {
 		rec.Currency = item.Currency
 		if rec.Status == "success" {
 			rec.SellMicro = policy.SellMicro(rec.PromptTokens, rec.CompletionTokens, item)

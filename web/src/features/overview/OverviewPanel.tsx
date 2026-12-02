@@ -1,12 +1,16 @@
-import { Card, Col, Row, Select, Statistic, Tag, Typography, message } from 'antd'
+import { Card, Col, Row, Statistic, Tag, Typography } from 'antd'
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
+import { formatMoney } from '../../lib/money'
 import type { Channel, UsageSummary } from '../../types/api'
 import { useAuth } from '../auth/AuthContext'
+import { isStaff } from '../auth/types'
 
 export function OverviewPanel() {
   const { session } = useAuth()
   const role = session!.role
+  const staff = isStaff(role)
   const [health, setHealth] = useState<string | null>(null)
   const [healthError, setHealthError] = useState<string | null>(null)
   const [channelCount, setChannelCount] = useState<string>('—')
@@ -32,7 +36,7 @@ export function OverviewPanel() {
         }
       })
 
-    if (role === 'admin') {
+    if (staff) {
       api
         .get<Channel[]>('/api/admin/channels')
         .then((chs) => {
@@ -70,14 +74,24 @@ export function OverviewPanel() {
         })
         .catch(() => undefined)
       api
-        .get<{ balance_micro: number | null; currency: string; unlimited: boolean }>('/api/tenant/balance')
+        .get<{
+          balance_micro: number | null
+          balance_display_minor?: number | null
+          currency: string
+          unlimited: boolean
+        }>('/api/tenant/balance')
         .then((b) => {
           if (cancelled) return
           if (b.unlimited) {
             setBalanceLabel('不限')
             return
           }
-          setBalanceLabel(`${b.currency} ${((b.balance_micro ?? 0) / 1_000_000).toFixed(2)}`)
+          setBalanceLabel(
+            formatMoney(b.currency, {
+              displayMinor: b.balance_display_minor,
+              amountMicro: b.balance_micro,
+            }),
+          )
         })
         .catch(() => undefined)
     }
@@ -85,12 +99,12 @@ export function OverviewPanel() {
     return () => {
       cancelled = true
     }
-  }, [role])
+  }, [staff])
 
   return (
     <Card title="总览">
       <Typography.Paragraph type="secondary">
-        {role === 'admin' ? '管理视角：健康与渠道。' : '用户视角：用量概况。'}
+        {staff ? '管理视角：健康与渠道。' : '用户视角：用量概况。'}
       </Typography.Paragraph>
       <Row gutter={[16, 16]}>
         <Col xs={24} sm={12} md={8}>
@@ -103,7 +117,7 @@ export function OverviewPanel() {
             )}
           </Card>
         </Col>
-        {role === 'admin' ? (
+        {staff ? (
           <>
             <Col xs={24} sm={12} md={8}>
               <Card size="small">
@@ -117,26 +131,10 @@ export function OverviewPanel() {
             </Col>
             <Col xs={24} sm={12} md={8}>
               <Card size="small">
-                <Typography.Text type="secondary">路由策略</Typography.Text>
-                <Select
-                  style={{ width: '100%', marginTop: 8 }}
-                  value={strategy}
-                  options={[
-                    { value: 'weight', label: 'weight' },
-                    { value: 'cost', label: 'cost' },
-                    { value: 'stability', label: 'stability' },
-                    { value: 'hybrid', label: 'hybrid' },
-                  ]}
-                  onChange={(v) => {
-                    api
-                      .put<{ strategy: string }>('/api/admin/routing', { strategy: v })
-                      .then((r) => {
-                        setStrategy(r.strategy)
-                        message.success('路由策略已更新')
-                      })
-                      .catch((err: Error) => message.error(err.message))
-                  }}
-                />
+                <Statistic title="路由策略" value={strategy} />
+                <Typography.Link>
+                  <Link to="/routing">管理路由</Link>
+                </Typography.Link>
               </Card>
             </Col>
           </>

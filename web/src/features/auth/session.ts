@@ -1,10 +1,10 @@
 import type { Role, Session } from './types'
-import { ROLE_LABEL } from './types'
+import { canMutate, isStaff, ROLE_LABEL } from './types'
 
 const STORAGE_KEY = 'aigw.console.session'
 
 function normalizeRole(role: string): Role | null {
-  if (role === 'admin' || role === 'operator' || role === 'readonly') return 'admin'
+  if (role === 'admin' || role === 'operator' || role === 'readonly') return role
   if (role === 'user' || role === 'tenant') return 'user'
   return null
 }
@@ -40,11 +40,12 @@ export function clearSession(): void {
 export function canAccessPath(role: Role, pathname: string): boolean {
   const path = pathname.replace(/\/+$/, '') || '/'
   if (path === '/' || path === '/usage' || path === '/profile') return true
-  if (role === 'admin') {
+  if (isStaff(role)) {
     return (
       path === '/channels' ||
       path === '/models' ||
       path === '/pricing' ||
+      path === '/routing' ||
       path === '/audit' ||
       path === '/users' ||
       path === '/wallet'
@@ -52,3 +53,5 @@ export function canAccessPath(role: Role, pathname: string): boolean {
   }
   return path === '/api-keys' || path === '/billing' || path === '/projects'
 }
+
+export { canMutate, isStaff }

@@ -19,11 +19,33 @@ func CostMicro(promptTokens, completionTokens int, item entity.PriceItem) int64 
 	return p + c
 }
 
-func FindPrice(book entity.PriceBook, model string) (entity.PriceItem, bool) {
+// FindPrice matches channel-scoped item first, then model-level (empty channel_id).
+func FindPrice(book entity.PriceBook, model, channelID string) (entity.PriceItem, bool) {
+	var modelLevel entity.PriceItem
+	var hasModel bool
 	for _, it := range book.Items {
-		if it.ModelAlias == model {
+		if it.ModelAlias != model {
+			continue
+		}
+		if it.ChannelID != "" && it.ChannelID == channelID {
 			return it, true
 		}
+		if it.ChannelID == "" {
+			modelLevel = it
+			hasModel = true
+		}
+	}
+	if hasModel {
+		return modelLevel, true
 	}
 	return entity.PriceItem{}, false
+}
+
+// MicroToDisplayMinor converts micro (1e-6) to display minor units (1e-2) with half-up.
+// 1 display_minor = 10_000 micro.
+func MicroToDisplayMinor(micro int64) int64 {
+	if micro >= 0 {
+		return (micro + 5000) / 10000
+	}
+	return -((-micro + 5000) / 10000)
 }

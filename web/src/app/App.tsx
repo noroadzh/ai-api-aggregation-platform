@@ -12,6 +12,7 @@ import { OverviewPage } from '../pages/OverviewPage'
 import { PricingPage } from '../pages/PricingPage'
 import { ProfilePage } from '../pages/ProfilePage'
 import { ProjectsPage } from '../pages/ProjectsPage'
+import { RoutingPage } from '../pages/RoutingPage'
 import { UsagePage } from '../pages/UsagePage'
 import { UsersPage } from '../pages/UsersPage'
 import { WalletPage } from '../pages/WalletPage'
@@ -33,6 +34,7 @@ export function App() {
             <Route path="channels" element={<ChannelsPage />} />
             <Route path="models" element={<ModelsPage />} />
             <Route path="pricing" element={<PricingPage />} />
+            <Route path="routing" element={<RoutingPage />} />
             <Route path="api-keys" element={<ApiKeysPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="usage" element={<UsagePage />} />

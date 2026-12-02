@@ -1,11 +1,8 @@
 import { Button, Card, Space, Table, Tag, Typography, message } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api/client'
+import { formatMoney } from '../../lib/money'
 import type { Invoice, UsageRow } from '../../types/api'
-
-function formatMicro(amountMicro: number, currency: string): string {
-  return `${currency} ${(amountMicro / 1_000_000).toFixed(2)}`
-}
 
 const statusMap: Record<string, { color: string; label: string }> = {
   draft: { color: 'default', label: '草稿' },
@@ -107,7 +104,8 @@ export function BillingList() {
           { title: '账单号', dataIndex: 'id', render: (id: string) => <Typography.Text code>{id}</Typography.Text> },
           {
             title: '金额',
-            render: (_: unknown, inv: Invoice) => formatMicro(inv.amount_micro, inv.currency),
+            render: (_: unknown, inv: Invoice) =>
+              formatMoney(inv.currency, { displayMinor: inv.amount_display_minor, amountMicro: inv.amount_micro }),
           },
           {
             title: '状态',

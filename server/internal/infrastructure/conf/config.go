@@ -41,9 +41,10 @@ type TLSConf struct {
 }
 
 type Logging struct {
-	Access           bool `yaml:"access"`             // structured access log
-	RedactMessages   bool `yaml:"redact_messages"`    // never log raw chat content
-	MaxMessageChars  int  `yaml:"max_message_chars"`  // 0 = omit body entirely when redacting
+	Access             bool   `yaml:"access"`               // structured access log
+	RedactMessages     bool   `yaml:"redact_messages"`      // never log raw chat content
+	MaxMessageChars    int    `yaml:"max_message_chars"`    // 0 = omit body entirely when redacting
+	BodyRetentionTTL   string `yaml:"body_retention_ttl"`   // e.g. "1h"; empty/0 = disabled
 }
 
 type FXRate struct {
@@ -135,6 +136,10 @@ type RateLimit struct {
 	Concurrency     int `yaml:"concurrency"`       // max in-flight per key (R-06)
 	QueueTimeoutMs  int `yaml:"queue_timeout_ms"`  // R-07 wait when concurrency full; 0=reject
 	QueueSize       int `yaml:"queue_size"`        // max waiters per key
+	TenantRPM       int `yaml:"tenant_rpm"`        // 0 = disabled
+	TenantTPM       int `yaml:"tenant_tpm"`        // 0 = disabled
+	TenantModelRPM  int `yaml:"tenant_model_rpm"`  // 0 = disabled
+	TenantModelTPM  int `yaml:"tenant_model_tpm"`  // 0 = disabled
 }
 
 type Tenant struct {

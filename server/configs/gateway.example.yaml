@@ -20,6 +20,7 @@ logging:
   access: true
   redact_messages: true
   max_message_chars: 0
+  # body_retention_ttl: "1h"  # A-07: redacted body snippets by request_id; omit/0=off
 
 # Platform FX table (B-02b). rate_e6: 1 source = rate_e6/1e6 target.
 # fx_rates:
@@ -60,6 +61,10 @@ rate_limit:
   concurrency: 32
   # queue_timeout_ms: 500   # R-07: wait when concurrency full (0=reject immediately)
   # queue_size: 64
+  # tenant_rpm: 0           # R-06: 0=off
+  # tenant_tpm: 0
+  # tenant_model_rpm: 0
+  # tenant_model_tpm: 0
 
 # cache:
 #   ttl_seconds: 30  # E-02 non-stream response cache

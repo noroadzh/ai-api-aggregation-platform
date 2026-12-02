@@ -10,15 +10,32 @@ import (
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/errs"
 )
 
+// Weights for score strategy (概设公式). Zero fields get defaults in ScoreWeights.normalized.
+type ScoreWeights struct {
+	Cost     float64 `json:"w_cost"`
+	Latency  float64 `json:"w_latency"`
+	Success  float64 `json:"w_success"`
+	Priority float64 `json:"w_priority"`
+}
+
+func (w ScoreWeights) normalized() ScoreWeights {
+	out := w
+	if out.Cost == 0 && out.Latency == 0 && out.Success == 0 && out.Priority == 0 {
+		return ScoreWeights{Cost: 1, Latency: 1, Success: 1, Priority: 0.5}
+	}
+	return out
+}
+
 type Router struct {
-	mu              sync.RWMutex
-	aliases         map[string][]string
-	channels        map[string]entity.Channel
-	rand            *rand.Rand
-	health          *Health
-	strategy        string // weight | cost | stability | hybrid
-	aliasStrategies map[string]string
+	mu               sync.RWMutex
+	aliases          map[string][]string
+	channels         map[string]entity.Channel
+	rand             *rand.Rand
+	health           *Health
+	strategy         string // weight | cost | stability | hybrid | score
+	aliasStrategies  map[string]string
 	tenantStrategies map[string]string
+	weights          ScoreWeights
 }
 
 func New(aliases []entity.ModelAlias, channels []entity.Channel, r *rand.Rand) *Router {
@@ -44,11 +61,23 @@ func (r *Router) SetHealth(h *Health) { r.health = h }
 
 func normalizeStrategy(s string) string {
 	switch s {
-	case "cost", "stability", "hybrid", "weight":
+	case "cost", "stability", "hybrid", "weight", "score":
 		return s
 	default:
 		return "weight"
 	}
+}
+
+func (r *Router) SetWeights(w ScoreWeights) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.weights = w
+}
+
+func (r *Router) Weights() ScoreWeights {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.weights.normalized()
 }
 
 func (r *Router) SetStrategy(s string) {
@@ -210,6 +239,8 @@ func (r *Router) OrderForAttemptScoped(model, tenantID string) ([]entity.Channel
 				ordered = append(ordered, r.sortByStability(slice)...)
 			case "hybrid":
 				ordered = append(ordered, r.sortByHybrid(slice)...)
+			case "score":
+				ordered = append(ordered, r.sortByScore(slice)...)
 			default:
 				ordered = append(ordered, r.weightedShuffle(slice)...)
 			}
@@ -278,6 +309,41 @@ func (r *Router) sortByStability(group []entity.Channel) []entity.Channel {
 func (r *Router) sortByHybrid(group []entity.Channel) []entity.Channel {
 	stable := r.sortByStability(group)
 	return r.sortByCost(stable)
+}
+
+func (r *Router) channelScore(c entity.Channel, w ScoreWeights) float64 {
+	cost := float64(c.CostPromptMicroPer1K + c.CostCompletionMicroPer1K)
+	costScore := 1.0
+	if cost > 0 {
+		costScore = 1.0 / (1.0 + cost/1_000_000.0)
+	}
+	latencyScore := 0.5
+	successScore := 0.5
+	if r.health != nil {
+		if ms := r.health.LatencyMs(c.ID); ms > 0 {
+			latencyScore = 1.0 / (1.0 + ms/1000.0)
+		}
+		if sr := r.health.SuccessRate(c.ID); sr >= 0 {
+			successScore = sr
+		}
+		if r.health.Open(c.ID) {
+			successScore *= 0.1
+		}
+	}
+	priorityScore := float64(c.Priority) / 100.0
+	if priorityScore > 1 {
+		priorityScore = 1
+	}
+	return w.Cost*costScore + w.Latency*latencyScore + w.Success*successScore + w.Priority*priorityScore
+}
+
+func (r *Router) sortByScore(group []entity.Channel) []entity.Channel {
+	w := r.Weights()
+	out := append([]entity.Channel(nil), group...)
+	sort.SliceStable(out, func(i, j int) bool {
+		return r.channelScore(out[i], w) > r.channelScore(out[j], w)
+	})
+	return out
 }
 
 func (r *Router) weightedShuffle(group []entity.Channel) []entity.Channel {

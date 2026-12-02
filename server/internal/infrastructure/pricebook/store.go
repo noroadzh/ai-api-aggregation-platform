@@ -35,9 +35,9 @@ func (s *Store) Load(ctx context.Context, bookID string) (entity.PriceBook, bool
 		return entity.PriceBook{}, false, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT model_alias, currency, prompt_micro_per_1k, completion_micro_per_1k,
+SELECT model_alias, COALESCE(channel_id,''), currency, prompt_micro_per_1k, completion_micro_per_1k,
        cost_prompt_micro_per_1k, cost_completion_micro_per_1k
-FROM price_book_items WHERE book_id=$1 ORDER BY model_alias`, bookID)
+FROM price_book_items WHERE book_id=$1 ORDER BY model_alias, channel_id`, bookID)
 	if err != nil {
 		return entity.PriceBook{}, false, err
 	}
@@ -45,7 +45,7 @@ FROM price_book_items WHERE book_id=$1 ORDER BY model_alias`, bookID)
 	pb := entity.PriceBook{ID: bookID, Version: ver}
 	for rows.Next() {
 		var it entity.PriceItem
-		if err := rows.Scan(&it.ModelAlias, &it.Currency, &it.PromptMicroPer1K, &it.CompletionMicroPer1K,
+		if err := rows.Scan(&it.ModelAlias, &it.ChannelID, &it.Currency, &it.PromptMicroPer1K, &it.CompletionMicroPer1K,
 			&it.CostPromptMicroPer1K, &it.CostCompletionMicroPer1K); err != nil {
 			return entity.PriceBook{}, false, err
 		}
@@ -87,10 +87,10 @@ ON CONFLICT (id) DO UPDATE SET version=EXCLUDED.version, updated_at=EXCLUDED.upd
 		}
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO price_book_items (
-  book_id, model_alias, currency, prompt_micro_per_1k, completion_micro_per_1k,
+  book_id, model_alias, channel_id, currency, prompt_micro_per_1k, completion_micro_per_1k,
   cost_prompt_micro_per_1k, cost_completion_micro_per_1k
-) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			pb.ID, it.ModelAlias, cur, it.PromptMicroPer1K, it.CompletionMicroPer1K,
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			pb.ID, it.ModelAlias, it.ChannelID, cur, it.PromptMicroPer1K, it.CompletionMicroPer1K,
 			it.CostPromptMicroPer1K, it.CostCompletionMicroPer1K)
 		if err != nil {
 			return err

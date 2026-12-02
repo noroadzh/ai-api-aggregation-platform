@@ -20,7 +20,9 @@ export function UsageSummary() {
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null)
 
   const load = useCallback(() => {
-    const path = session?.role === 'admin' ? '/api/admin/usage' : '/api/tenant/usage'
+    const path = session && (session.role === 'admin' || session.role === 'operator' || session.role === 'readonly')
+      ? '/api/admin/usage'
+      : '/api/tenant/usage'
     const params = new URLSearchParams()
     if (range?.[0]) params.set('from', range[0].format(DATE_FMT))
     if (range?.[1]) params.set('to', range[1].format(DATE_FMT))
@@ -40,8 +42,9 @@ export function UsageSummary() {
   async function onExport() {
     setExporting(true)
     try {
-      const path =
-        session?.role === 'admin' ? '/api/admin/exports/usage.csv' : '/api/tenant/exports/usage.csv'
+      const staff =
+        session?.role === 'admin' || session?.role === 'operator' || session?.role === 'readonly'
+      const path = staff ? '/api/admin/exports/usage.csv' : '/api/tenant/exports/usage.csv'
       await api.download(path, 'usage-export.csv')
     } catch (err) {
       message.error(err instanceof Error ? err.message : '导出失败')
@@ -64,10 +67,11 @@ export function UsageSummary() {
   async function onExportDeptCost() {
     setExporting(true)
     try {
-      const path =
-        session?.role === 'admin'
-          ? '/api/admin/exports/cost-by-department.csv'
-          : '/api/tenant/exports/cost-by-department.csv'
+      const staff =
+        session?.role === 'admin' || session?.role === 'operator' || session?.role === 'readonly'
+      const path = staff
+        ? '/api/admin/exports/cost-by-department.csv'
+        : '/api/tenant/exports/cost-by-department.csv'
       await api.download(path, 'cost-by-department.csv')
     } catch (err) {
       message.error(err instanceof Error ? err.message : '部门成本导出失败')
@@ -93,7 +97,7 @@ export function UsageSummary() {
           <Button loading={exporting} onClick={() => void onExport()}>
             导出 CSV
           </Button>
-          {session?.role === 'admin' ? (
+          {session?.role === 'admin' || session?.role === 'operator' || session?.role === 'readonly' ? (
             <Button loading={exporting} onClick={() => void onExportSettlement()}>
               结算 CSV
             </Button>

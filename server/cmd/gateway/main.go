@@ -298,6 +298,34 @@ func main() {
 	srv.ExposeVerifyToken = cfg.Auth.ExposeVerifyToken
 	srv.BalanceWarnMicro = cfg.Alerts.BalanceWarnMicro
 	srv.FallbackModel = cfg.Routing.FallbackModel
+	if cfg.RateLimit.TenantRPM > 0 || cfg.RateLimit.TenantTPM > 0 {
+		trpm, ttpm := cfg.RateLimit.TenantRPM, cfg.RateLimit.TenantTPM
+		if trpm <= 0 {
+			trpm = 1_000_000
+		}
+		if ttpm <= 0 {
+			ttpm = 1_000_000_000
+		}
+		srv.TenantRateLimit = ratelimit.NewMemory(trpm, ttpm)
+		log.Printf("rate limit: tenant rpm=%d tpm=%d", cfg.RateLimit.TenantRPM, cfg.RateLimit.TenantTPM)
+	}
+	if cfg.RateLimit.TenantModelRPM > 0 || cfg.RateLimit.TenantModelTPM > 0 {
+		mrpm, mtpm := cfg.RateLimit.TenantModelRPM, cfg.RateLimit.TenantModelTPM
+		if mrpm <= 0 {
+			mrpm = 1_000_000
+		}
+		if mtpm <= 0 {
+			mtpm = 1_000_000_000
+		}
+		srv.TenantModelRL = ratelimit.NewMemory(mrpm, mtpm)
+		log.Printf("rate limit: tenant_model rpm=%d tpm=%d", cfg.RateLimit.TenantModelRPM, cfg.RateLimit.TenantModelTPM)
+	}
+	if cfg.Logging.BodyRetentionTTL != "" {
+		if d, err := time.ParseDuration(cfg.Logging.BodyRetentionTTL); err == nil && d > 0 {
+			srv.BodyStore = reqlog.NewBodyStore(d)
+			log.Printf("body retention: ttl=%s", d)
+		}
+	}
 	if cfg.RateLimit.QueueTimeoutMs > 0 {
 		srv.Concurrent = ratelimit.NewWaitConcurrency(
 			cfg.RateLimit.Concurrency,

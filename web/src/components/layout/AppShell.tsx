@@ -4,6 +4,7 @@ import {
   ClusterOutlined,
   DashboardOutlined,
   KeyOutlined,
+  NodeIndexOutlined,
   ProjectOutlined,
   TeamOutlined,
   UserOutlined,
@@ -22,18 +23,19 @@ const { Sider, Content, Header } = Layout
 type NavItem = { key: string; label: string; icon: ReactNode; roles: Role[] }
 
 const nav: NavItem[] = [
-  { key: '/', label: '控制台', icon: <DashboardOutlined />, roles: ['admin', 'user'] },
+  { key: '/', label: '控制台', icon: <DashboardOutlined />, roles: ['admin', 'operator', 'readonly', 'user'] },
   { key: '/api-keys', label: '令牌', icon: <KeyOutlined />, roles: ['user'] },
   { key: '/projects', label: '项目', icon: <ProjectOutlined />, roles: ['user'] },
-  { key: '/usage', label: '用量', icon: <ApiOutlined />, roles: ['admin', 'user'] },
+  { key: '/usage', label: '用量', icon: <ApiOutlined />, roles: ['admin', 'operator', 'readonly', 'user'] },
   { key: '/billing', label: '账单', icon: <WalletOutlined />, roles: ['user'] },
-  { key: '/channels', label: '渠道', icon: <ClusterOutlined />, roles: ['admin'] },
-  { key: '/models', label: '模型', icon: <ApiOutlined />, roles: ['admin'] },
-  { key: '/pricing', label: '价目', icon: <WalletOutlined />, roles: ['admin'] },
-  { key: '/users', label: '用户', icon: <TeamOutlined />, roles: ['admin'] },
-  { key: '/wallet', label: '钱包', icon: <WalletOutlined />, roles: ['admin'] },
-  { key: '/audit', label: '审计', icon: <AuditOutlined />, roles: ['admin'] },
-  { key: '/profile', label: '个人中心', icon: <UserOutlined />, roles: ['admin', 'user'] },
+  { key: '/channels', label: '渠道', icon: <ClusterOutlined />, roles: ['admin', 'operator', 'readonly'] },
+  { key: '/models', label: '模型', icon: <ApiOutlined />, roles: ['admin', 'operator', 'readonly'] },
+  { key: '/pricing', label: '价目', icon: <WalletOutlined />, roles: ['admin', 'operator', 'readonly'] },
+  { key: '/routing', label: '路由', icon: <NodeIndexOutlined />, roles: ['admin', 'operator', 'readonly'] },
+  { key: '/users', label: '用户', icon: <TeamOutlined />, roles: ['admin', 'operator', 'readonly'] },
+  { key: '/wallet', label: '钱包', icon: <WalletOutlined />, roles: ['admin', 'operator', 'readonly'] },
+  { key: '/audit', label: '审计', icon: <AuditOutlined />, roles: ['admin', 'operator', 'readonly'] },
+  { key: '/profile', label: '个人中心', icon: <UserOutlined />, roles: ['admin', 'operator', 'readonly', 'user'] },
 ]
 
 export function AppShell() {

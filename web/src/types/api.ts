@@ -12,6 +12,7 @@ export type Channel = {
 
 export type PriceItem = {
   model_alias: string
+  channel_id?: string
   currency: string
   prompt_micro_per_1k: number
   completion_micro_per_1k: number
@@ -95,6 +96,7 @@ export type Invoice = {
   period: string
   currency: 'USD' | 'CNY' | string
   amount_micro: number
+  amount_display_minor?: number
   status: 'draft' | 'issued' | 'paid' | string
 }
 

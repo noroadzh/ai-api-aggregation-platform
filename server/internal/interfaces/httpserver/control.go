@@ -8,7 +8,9 @@ import (
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/application/control"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/policy"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/routing"
 )
 
 func (s *Server) mountControl(ctrl *control.Service) {
@@ -391,14 +393,17 @@ func (s *Server) handleDeleteDepartment(w http.ResponseWriter, r *http.Request) 
 func (s *Server) routingView() map[string]any {
 	strategy := "weight"
 	alias, tenant := map[string]string{}, map[string]string{}
+	var weights routing.ScoreWeights
 	if s.Router != nil {
 		strategy = s.Router.Strategy()
 		alias, tenant = s.Router.ScopedStrategies()
+		weights = s.Router.Weights()
 	}
 	return map[string]any{
 		"strategy":          strategy,
 		"alias_strategies":  alias,
 		"tenant_strategies": tenant,
+		"weights":           weights,
 	}
 }
 
@@ -408,9 +413,10 @@ func (s *Server) handleGetRouting(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handlePutRouting(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Strategy         string            `json:"strategy"`
-		AliasStrategies  map[string]string `json:"alias_strategies"`
-		TenantStrategies map[string]string `json:"tenant_strategies"`
+		Strategy         string                `json:"strategy"`
+		AliasStrategies  map[string]string     `json:"alias_strategies"`
+		TenantStrategies map[string]string     `json:"tenant_strategies"`
+		Weights          *routing.ScoreWeights `json:"weights"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "invalid json")
@@ -422,6 +428,9 @@ func (s *Server) handlePutRouting(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Strategy != "" {
 		s.Router.SetStrategy(body.Strategy)
+	}
+	if body.Weights != nil {
+		s.Router.SetWeights(*body.Weights)
 	}
 	if body.AliasStrategies != nil || body.TenantStrategies != nil {
 		alias, tenant := s.Router.ScopedStrategies()
@@ -552,7 +561,11 @@ func (s *Server) handleAdminUsage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleInvoices(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r.Context())
-	writeJSON(w, http.StatusOK, s.Ctrl.Store.ListInvoices(sess.TenantID))
+	invs := s.Ctrl.Store.ListInvoices(sess.TenantID)
+	for i := range invs {
+		invs[i].AmountDisplayMinor = policy.MicroToDisplayMinor(invs[i].AmountMicro)
+	}
+	writeJSON(w, http.StatusOK, invs)
 }
 
 func (s *Server) handleRebuildInvoice(w http.ResponseWriter, r *http.Request) {
@@ -571,34 +584,38 @@ func (s *Server) handleTenantBalance(w http.ResponseWriter, r *http.Request) {
 	if s.Ctrl != nil && s.Ctrl.Users != nil {
 		if micro, cur, ok := s.Ctrl.Users.Balance(sess.TenantID); ok {
 			writeJSON(w, http.StatusOK, map[string]any{
-				"balance_micro": micro,
-				"currency":      cur,
-				"unlimited":     false,
+				"balance_micro":         micro,
+				"balance_display_minor": policy.MicroToDisplayMinor(micro),
+				"currency":              cur,
+				"unlimited":             false,
 			})
 			return
 		}
 	}
 	if s.Balance == nil || !s.Balance.Enabled() {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"balance_micro": nil,
-			"currency":      "USD",
-			"unlimited":     true,
+			"balance_micro":         nil,
+			"balance_display_minor": nil,
+			"currency":              "USD",
+			"unlimited":             true,
 		})
 		return
 	}
 	micro, cur, ok := s.Balance.Get(sess.TenantID)
 	if !ok {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"balance_micro": 0,
-			"currency":      "USD",
-			"unlimited":     false,
+			"balance_micro":         0,
+			"balance_display_minor": 0,
+			"currency":              "USD",
+			"unlimited":             false,
 		})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"balance_micro": micro,
-		"currency":      cur,
-		"unlimited":     false,
+		"balance_micro":         micro,
+		"balance_display_minor": policy.MicroToDisplayMinor(micro),
+		"currency":              cur,
+		"unlimited":             false,
 	})
 }
 
@@ -641,7 +658,8 @@ func (s *Server) handleUpsertPriceItem(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeletePriceItem(w http.ResponseWriter, r *http.Request) {
 	model := r.PathValue("model")
-	if !s.Ctrl.DeletePriceItem(model) {
+	channelID := r.URL.Query().Get("channel_id")
+	if !s.Ctrl.DeletePriceItem(model, channelID) {
 		writeErr(w, http.StatusNotFound, "not_found", "price item not found")
 		return
 	}

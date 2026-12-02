@@ -2,6 +2,7 @@ package entity
 
 type PriceItem struct {
 	ModelAlias               string `json:"model_alias"`
+	ChannelID                string `json:"channel_id,omitempty"` // empty = model-level default
 	Currency                 string `json:"currency"`
 	PromptMicroPer1K         int64  `json:"prompt_micro_per_1k"`
 	CompletionMicroPer1K     int64  `json:"completion_micro_per_1k"`

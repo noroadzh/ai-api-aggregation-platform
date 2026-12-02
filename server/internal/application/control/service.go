@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/entity"
+	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/policy"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/domain/port"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/controlstore"
 	"github.com/noroadzh/ai-api-aggregation-platform/server/internal/infrastructure/userstore"
@@ -132,7 +133,7 @@ func (s *Service) UpsertPriceItem(item entity.PriceItem) entity.PriceBook {
 	}
 	found := false
 	for i := range s.Prices.Items {
-		if s.Prices.Items[i].ModelAlias == item.ModelAlias {
+		if s.Prices.Items[i].ModelAlias == item.ModelAlias && s.Prices.Items[i].ChannelID == item.ChannelID {
 			s.Prices.Items[i] = item
 			found = true
 			break
@@ -145,9 +146,9 @@ func (s *Service) UpsertPriceItem(item entity.PriceItem) entity.PriceBook {
 	return s.Prices
 }
 
-func (s *Service) DeletePriceItem(modelAlias string) bool {
+func (s *Service) DeletePriceItem(modelAlias, channelID string) bool {
 	for i := range s.Prices.Items {
-		if s.Prices.Items[i].ModelAlias == modelAlias {
+		if s.Prices.Items[i].ModelAlias == modelAlias && s.Prices.Items[i].ChannelID == channelID {
 			s.Prices.Items = append(s.Prices.Items[:i], s.Prices.Items[i+1:]...)
 			s.persistPrices()
 			return true
@@ -354,7 +355,8 @@ func (s *Service) RebuildInvoice(tenantID, period string) entity.Invoice {
 	}
 	inv := entity.Invoice{
 		ID: "inv_" + period + "_" + tenantID, TenantID: tenantID,
-		Period: period, Currency: currency, AmountMicro: total, Status: "issued",
+		Period: period, Currency: currency, AmountMicro: total,
+		AmountDisplayMinor: policy.MicroToDisplayMinor(total), Status: "issued",
 	}
 	s.Store.UpsertInvoice(inv)
 	return inv
